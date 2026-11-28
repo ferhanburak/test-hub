@@ -138,12 +138,28 @@ jobs:
 
       - name: Pull request description
         run: |
-          if [ ! -s .test-hub-pr.md ]; then
-            printf '%s\n\n%s\n' 'test-hub analizi tamamlandı.' 'Ayrıntılar: `docs/analysis/TEST-REPORT.md`, `SRS.md`, `SDD.md`, `functions.md`.' > .test-hub-pr.md
+          if [ -s .test-hub-pr.md ]; then
+            mv .test-hub-pr.md "$RUNNER_TEMP/pr-body.md"
+          else
+            printf '%s\n\n%s\n' 'test-hub analizi tamamlandı.' 'Ayrıntılar: `docs/analysis/TEST-REPORT.md`, `SRS.md`, `SDD.md`, `functions.md`.' > "$RUNNER_TEMP/pr-body.md"
           fi
 
+      # Only tests, cards and documents are committed; any other change
+      # (application code, package files) is reverted before the pull request.
+      - name: Keep only tests and documents
+        run: |
+          allowed='^(docs/analysis/|tests/)|(^|/)(__tests__|__mocks__|test|\.maestro)/|\.(test|spec)\.[^/]+$'
+          git status --porcelain=v1 -z --untracked-files=all | while IFS= read -r -d '' entry; do
+            path="${entry:3}"
+            if printf '%s' "$path" | grep -Eq "$allowed"; then
+              echo "keep   $path"
+            elif [ "${entry:0:2}" = '??' ]; then
+              echo "remove $path"; rm -rf -- "$path"
+            else
+              echo "revert $path"; git checkout -- "$path"
+            fi
+          done
 
-      # Only tests, cards and documents are committed; application code is not.
       - name: Open pull request
         id: pr
         uses: peter-evans/create-pull-request@v8
@@ -153,17 +169,8 @@ jobs:
           delete-branch: true
           commit-message: Add function-level tests and analysis documents
           title: 'test-hub: fonksiyon testleri ve analiz belgeleri'
-          body-path: .test-hub-pr.md
+          body-path: ${{ runner.temp }}/pr-body.md
           labels: test-hub
-          add-paths: |
-            docs/analysis/**
-            tests/**
-            **/__tests__/**
-            **/__mocks__/**
-            **/test/**
-            **/*.test.*
-            **/*.spec.*
-            **/.maestro/**
 
       - name: Summary
         if: always()
