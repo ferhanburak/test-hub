@@ -3,7 +3,7 @@
 Birden fazla web ve mobil projeyi tek merkezden test eden, belgeleyen ve takip eden sistem.
 
 - **Otomatik testler:** Vitest, Playwright, Jest, Maestro; ortak GitHub Actions workflow'ları
-- **Test kataloğu:** Her testin ID'si ve belgesi (`catalog/`)
+- **Test kataloğu:** Her testin ID'si ve belgesi (her projenin `tests/catalog/` klasörü)
 - **Sorun takibi:** Kırılan testler için otomatik GitHub Issue
 - **Otomatik belgeleme:** Koddan belge, diyagram ve devir paketi
 - **Panel:** Web (PWA) ve masaüstü (Electron)
@@ -18,7 +18,7 @@ Durum: kurulum aşamasında.
 npm ci
 npx playwright install chromium
 $env:HUB_PROJECT = 'celtikci'; $env:HUB_SUITE = 'all'; npm run test:e2e
-npm run report -- --project celtikci
+npm run report -- --project celtikci --catalog ../celtikci-law-firm/tests/catalog
 ```
 
 `HUB_SUITE`: `local` (form istekleri yakalanır), `live` (salt okunur canlı kontrol), `all`.
@@ -112,7 +112,7 @@ Proje şablonlarında (`templates/*-project-ci.yml`) yorum satırı olarak bir `
 
 Projelerin test durumunu gösteren salt okunur bir React PWA. Veriyi tarayıcıdan doğrudan GitHub'dan okur:
 
-- **Kartlar:** Katalogdan (projenin `tests/catalog/` klasörü ya da test-hub `catalog/<proje>/`) okunur.
+- **Kartlar:** Projenin `tests/catalog/` klasöründen okunur. test-hub'da `catalog/<proje>/` klasörü varsa o kullanılır; şu an hiçbir proje için yok.
 - **Durum:** Açık `test-hub` Issue'su olan kart "kaldı" ya da "kararsız" görünür, diğerleri kartta yazan durumla görünür.
 - **Proje sağlığı:** Ana daldaki son `test-hub.yml` koşusundan gelir.
 

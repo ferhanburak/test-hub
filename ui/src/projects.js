@@ -6,7 +6,7 @@ export const PROJECTS = [
     name: 'Çeltikci hukuk sitesi',
     repo: 'ferhanburak/celtikci-law-firm',
     line: 'web',
-    catalog: { repo: 'ferhanburak/test-hub', path: 'catalog/celtikci' },
+    catalog: { repo: 'ferhanburak/celtikci-law-firm', path: 'tests/catalog' },
   },
   {
     key: 'soundapp',
