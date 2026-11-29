@@ -144,11 +144,13 @@ jobs:
             printf '%s\n\n%s\n' 'test-hub analizi tamamlandı.' 'Ayrıntılar: `docs/analysis/TEST-REPORT.md`, `SRS.md`, `SDD.md`, `functions.md`.' > "$RUNNER_TEMP/pr-body.md"
           fi
 
-      # Only tests, cards and documents are committed; any other change
-      # (application code, package files) is reverted before the pull request.
+      # Only tests, cards, documents and test runner config are committed; any
+      # other change (application code, package files) is reverted before the
+      # pull request. Test config is kept so that tests needing a runner setting
+      # (for example the automatic JSX runtime) also run in CI.
       - name: Keep only tests and documents
         run: |
-          allowed='^(docs/analysis/|tests/)|(^|/)(__tests__|__mocks__|test|\.maestro)/|\.(test|spec)\.[^/]+$'
+          allowed='^(docs/analysis/|tests/)|(^|/)(__tests__|__mocks__|test|\.maestro)/|\.(test|spec)\.[^/]+$|(^|/)((vitest|jest|playwright)\.config|(vitest|jest)\.setup|setupTests)\.[cm]?[jt]sx?$'
           git status --porcelain=v1 -z --untracked-files=all | while IFS= read -r -d '' entry; do
             path="${entry:3}"
             if printf '%s' "$path" | grep -Eq "$allowed"; then

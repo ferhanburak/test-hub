@@ -14,6 +14,7 @@ Folders: **PROJECT** is `$ARGUMENTS`. **HUB** is the test-hub folder this comman
 - Do not change application code. When a test finds a bug, the test stays and the bug is documented (see step 6).
 - Tests never send real email, SMS, push notifications or payments and never call production services. Mock network and third-party SDKs; use the local Firebase emulator or Supabase database only when the project already does.
 - Do not commit or push. Locally the user reviews the changes; in GitHub Actions the workflow opens a pull request.
+- In GitHub Actions the pull request keeps only tests, cards, `docs/analysis/` and test runner config (`vitest.config.*`, `jest.config.*`, `playwright.config.*`, `jest.setup.*`, `vitest.setup.*`, `setupTests.*`). Changes to `package.json`, lock files and application code are dropped, so write tests that run with the dev dependencies the project already has.
 
 ## Steps
 
