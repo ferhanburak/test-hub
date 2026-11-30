@@ -122,8 +122,18 @@ export async function syncIssues({ api, cards, results, project, runUrl, assigne
   return summary;
 }
 
-export function createGitHubApi({ repo, token, baseUrl = 'https://api.github.com', fetchImpl = fetch }) {
-  const request = async (method, url, body) => {
+// Waits before reading again after a server or network error.
+const READ_RETRY_DELAYS_MS = [2_000, 5_000, 15_000];
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export function createGitHubApi({
+  repo,
+  token,
+  baseUrl = 'https://api.github.com',
+  fetchImpl = fetch,
+  retryDelays = READ_RETRY_DELAYS_MS,
+}) {
+  const request =async (method, url, body) => {
     const response = await fetchImpl(url.startsWith('http') ? url : `${baseUrl}/repos/${repo}${url}`, {
       method,
       headers: {
@@ -145,14 +155,37 @@ export function createGitHubApi({ repo, token, baseUrl = 'https://api.github.com
     }
     return response.status === 204 ? null : response.json();
   };
+  // Only reads are retried: GitHub may have applied a write that answered with a
+  // server error, so repeating it could open or comment on an issue twice.
+  const readPage = async (url) => {
+    for (let attempt = 0; ; attempt += 1) {
+      const lastAttempt = attempt >= retryDelays.length;
+      try {
+        const response = await request('GET', url);
+        if (response.ok) {
+          return {
+            items: await response.json(),
+            next: response.headers.get('link')?.match(/<([^>]+)>;\s*rel="next"/)?.[1],
+          };
+        }
+        if (response.status < 500 || lastAttempt) {
+          throw Object.assign(new Error(`GitHub API GET ${url} failed: ${response.status}`), {
+            status: response.status,
+          });
+        }
+      } catch (error) {
+        if (error.status || lastAttempt) throw error;
+      }
+      await sleep(retryDelays[attempt]);
+    }
+  };
   const paginate = async (url) => {
     const items = [];
     let next = url;
     while (next) {
-      const response = await request('GET', next);
-      if (!response.ok) throw new Error(`GitHub API GET ${next} failed: ${response.status}`);
-      items.push(...(await response.json()));
-      next = response.headers.get('link')?.match(/<([^>]+)>;\s*rel="next"/)?.[1];
+      const page = await readPage(next);
+      items.push(...page.items);
+      next = page.next;
     }
     return items;
   };
