@@ -99,12 +99,18 @@ jobs:
       - name: Build project
         if: inputs.suite != 'fast' && steps.hubtests.outputs.e2e == 'true'
         working-directory: target
-        run: npm run build
+        # A project can define e2e:build to build against local emulators.
+        run: |
+          if node -e "process.exit(require('./package.json').scripts['e2e:build'] ? 0 : 1)"; then
+            npm run e2e:build
+          else
+            npm run build
+          fi
 
-      - name: Install Playwright browser
+      - name: Install Playwright browsers
         if: inputs.suite != 'fast' && steps.hubtests.outputs.e2e == 'true'
         working-directory: hub
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps $(node scripts/browsers.mjs --project "$HUB_PROJECT" --suite "$SUITE")
 
       - name: Run Playwright
         if: inputs.suite != 'fast' && steps.hubtests.outputs.e2e == 'true'
