@@ -183,6 +183,69 @@ describe('GitHub API client', () => {
     expect(issues.map((issue) => issue.number)).toEqual([1, 3]);
   });
 
+  // Answers with each step in turn and repeats the last one; an Error is thrown.
+  function scriptedApi(steps) {
+    const calls = [];
+    const fetchImpl = async (url, { method }) => {
+      const step = steps[Math.min(calls.length, steps.length - 1)];
+      calls.push(method);
+      if (step instanceof Error) throw step;
+      return {
+        ok: step === 200,
+        status: step,
+        json: async () => [{ number: 1 }],
+        headers: { get: () => null },
+      };
+    };
+    const api = createGitHubApi({
+      repo: 'o/r',
+      token: 't',
+      baseUrl: 'https://api.test',
+      fetchImpl,
+      retryDelays: [0, 0],
+    });
+    return { api, calls };
+  }
+
+  test('reads again after a server or network error', async () => {
+    const { api, calls } = scriptedApi([502, new TypeError('fetch failed'), 200]);
+
+    expect(await api.listOpenIssues('test-hub')).toEqual([{ number: 1 }]);
+    expect(calls).toEqual(['GET', 'GET', 'GET']);
+  });
+
+  test('reports the error when every read fails', async () => {
+    const server = scriptedApi([502]);
+    await expect(server.api.listOpenIssues('test-hub')).rejects.toThrow('failed: 502');
+    expect(server.calls).toHaveLength(3);
+
+    const network = scriptedApi([new TypeError('fetch failed')]);
+    await expect(network.api.listComments(1)).rejects.toThrow('fetch failed');
+    expect(network.calls).toHaveLength(3);
+  });
+
+  test('does not repeat a read that was refused', async () => {
+    const { api, calls } = scriptedApi([403, 200]);
+
+    await expect(api.listOpenIssues('test-hub')).rejects.toMatchObject({ status: 403 });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('never repeats a write, even after a server error', async () => {
+    const writes = [
+      (api) => api.createIssue({ title: 'x' }),
+      (api) => api.comment(1, 'x'),
+      (api) => api.closeIssue(1),
+      (api) => api.addLabels(1, ['x']),
+      (api) => api.ensureLabel('x'),
+    ];
+    for (const write of writes) {
+      const { api, calls } = scriptedApi([502, 200]);
+      await expect(write(api)).rejects.toThrow('failed: 502');
+      expect(calls).toHaveLength(1);
+    }
+  });
+
   test('exposes the status code on failed requests', async () => {
     const fetchImpl = async () => ({ ok: false, status: 422 });
     const api = createGitHubApi({ repo: 'o/r', token: 't', baseUrl: 'https://api.test', fetchImpl });
