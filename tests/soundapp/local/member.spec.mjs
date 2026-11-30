@@ -231,7 +231,8 @@ test('SND-WEB-033 profile song and year recap work on a phone', async ({ openPho
   expect(count).toBeGreaterThanOrEqual(4);
   for (let index = 1; index < count; index += 1) {
     await page.getByRole('button', { name: 'İleri' }).click();
-    await expect(slides.nth(index)).toBeInViewport({ ratio: 0.9 });
+    // Wait for the smooth scroll to end; clicking earlier would interrupt it.
+    await expect.poll(() => page.locator('.rc-track').evaluate((el) => el.scrollLeft / el.clientWidth)).toBeCloseTo(index, 2);
   }
   await page.getByRole('button', { name: 'Görseli hazırla' }).click();
   const story = page.locator('.rc-story');
