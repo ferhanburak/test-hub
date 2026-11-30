@@ -25,6 +25,29 @@ npm run report -- --project celtikci --catalog ../celtikci-law-firm/tests/catalo
 
 Yeni bir web projesini bağlamak için `templates/web-project-ci.yml` dosyasını o projenin `.github/workflows/` klasörüne kopyala.
 
+## SoundApp telefon testlerini lokalde çalıştırma
+
+SoundApp reposu `../sound-app-v1` altında olmalı; Java gerekir. Üç kişilik testler Firebase emülatörü ve sabit örnek verilerle çalışır, gerçek projeye bağlanmaz. Canlı testler girişsizdir, kayıt yapan istekler tarayıcıda durdurulur.
+
+```powershell
+npm ci
+npx playwright install chromium webkit
+npm --prefix ../sound-app-v1 run e2e:build
+$env:HUB_PROJECT = 'soundapp'; $env:HUB_SUITE = 'all'; npm run test:e2e
+```
+
+Uygulama kodu değişince `e2e:build` yeniden çalıştırılır. Testler telefon boyutunu ve dokunmayı benzetir; gerçek bildirim, ana ekrana kurulum ve diğer uygulamalar elle denenir.
+
+`tests/<proje>/project.mjs` içindeki isteğe bağlı ayarlar:
+
+| Ayar | Ne yapar |
+| --- | --- |
+| `devices` | `local` ve `live` için Playwright cihazları (varsayılan `Desktop Chrome`). Workflow gereken tarayıcıları kendisi kurar. |
+| `previewCommand`, `previewTimeout` | Uygulamayı başlatan komut ve bekleme süresi. |
+| `workers` | Aynı anda çalışan test sayısı (ortak veri kullanan projede `1`). |
+
+Projenin `package.json` dosyasında `e2e:build` varsa workflow `build` yerine onu çalıştırır.
+
 ## Mobil projeler
 
 Mobil (Expo) projeler `templates/mobile-project-ci.yml` ile `mobile-ci.yml` workflow'unu çağırır. Uygulamanın Jest testleri projenin kendi reposunda çalışır ve sonucu `test-results/test-hub-unit.json` dosyasına yazar; test-hub bunu projenin `tests/catalog/` kartlarıyla eşler. Kart ID'si testin adında ya da onu saran `describe` bloğunda geçebilir. Maestro uçtan uca akışları şimdilik lokalde çalışır. Bu akışların kartları `env: e2e-device` ile işaretlenir. Raporda "On device (local)" başlığı altında ayrı listelenir ve eksik test gibi görünmez. Durum ve tarih, karta yazılan son yerel koşudan gelir.

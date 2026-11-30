@@ -15,28 +15,33 @@ const { default: settings } = await import(settingsUrl);
 
 const targetDir = path.resolve(process.env.HUB_TARGET_DIR || path.join('..', settings.repoDir));
 const localUrl = `http://127.0.0.1:${settings.previewPort}`;
-const browser = { ...devices['Desktop Chrome'] };
+
+// Optional project settings: devices { local, live }, previewCommand, previewTimeout, workers.
+function projectsFor(name, baseURL, extra = {}) {
+  const names = settings.devices?.[name] ?? ['Desktop Chrome'];
+  return names.map((device) => {
+    if (!devices[device]) throw new Error(`Unknown device: ${device}`);
+    return {
+      name: names.length > 1 ? `${name} ${device}` : name,
+      testDir: `tests/${hubProject}/${name}`,
+      ...extra,
+      use: { ...devices[device], baseURL },
+    };
+  });
+}
 
 const projects = [];
 if (suite !== 'live') {
-  projects.push({
-    name: 'local',
-    testDir: `tests/${hubProject}/local`,
-    use: { ...browser, baseURL: localUrl },
-  });
+  projects.push(...projectsFor('local', localUrl));
 }
 if (suite !== 'local') {
-  projects.push({
-    name: 'live',
-    testDir: `tests/${hubProject}/live`,
-    retries: 2,
-    use: { ...browser, baseURL: settings.liveUrl },
-  });
+  projects.push(...projectsFor('live', settings.liveUrl, { retries: 2 }));
 }
 
 export default defineConfig({
   projects,
   fullyParallel: true,
+  ...(settings.workers ? { workers: settings.workers } : {}),
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
   outputDir: 'test-results',
@@ -56,10 +61,11 @@ export default defineConfig({
     suite === 'live'
       ? undefined
       : {
-          command: `npm run preview -- --host 127.0.0.1 --port ${settings.previewPort} --strictPort`,
+          command:
+            settings.previewCommand ?? `npm run preview -- --host 127.0.0.1 --port ${settings.previewPort} --strictPort`,
           cwd: targetDir,
           url: localUrl,
           reuseExistingServer: !process.env.CI,
-          timeout: 60_000,
+          timeout: settings.previewTimeout ?? 60_000,
         },
 });
