@@ -1,0 +1,33 @@
+name: notify-test
+
+# Opens an issue assigned to the repository owner from the GitHub Actions bot,
+# the same way test failures are reported, to check that phone (GitHub Mobile)
+# and e-mail notifications arrive. GitHub does not notify people about their own
+# actions, so an issue opened by hand would not show whether alerts work.
+# Close the issue after the notification arrives.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  open:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - name: Open an assigned test issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh label create notify-test --color 0e8a16 --description "Bildirim denemesi" 2>/dev/null || true
+          gh issue create \
+            --title "Bildirim denemesi" \
+            --label notify-test \
+            --assignee "$OWNER" \
+            --body "Bu issue, telefon ve e-posta bildirimlerinin geldiğini denemek için açıldı. Bildirim geldiyse kapatılabilir. Koşu: $RUN_URL"

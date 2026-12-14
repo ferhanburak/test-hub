@@ -75,6 +75,8 @@ Atanan Issue'lar için GitHub iki yoldan haber verir:
 - **Telefon:** GitHub Mobile'da bildirimler açık olmalı.
 - **E-posta:** GitHub → Settings → Notifications → "Participating, @mentions and custom" altında "Email" seçili olmalı.
 
+Bildirimlerin geldiğini denemek için Actions sekmesinde **notify-test → Run workflow** çalıştır. Bot, repo sahibine atanmış bir "Bildirim denemesi" Issue'su açar; bildirim gelince Issue kapatılır. Issue'yu elle açmak işe yaramaz, çünkü GitHub kişiye kendi yaptığı işlem için bildirim göndermez.
+
 ## Proje analizi ve test üretimi (`/analyze`)
 
 test-hub klasöründe açılan bir Claude Code oturumunda:
