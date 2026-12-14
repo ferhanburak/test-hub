@@ -258,8 +258,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           HUB_PROJECT: ${{ inputs.project }}
+          TEST_RESULT: ${{ needs.test.result }}
         run: |
           if [ -d "catalog/$HUB_PROJECT" ]; then CATALOG="catalog/$HUB_PROJECT"; else CATALOG="../target/tests/catalog"; fi
           UNIT=(--unit ../results/unit.json)
           for file in ../results/project/*; do if [ -f "$file" ]; then UNIT+=(--unit "$file"); fi; done
-          node scripts/issues.mjs --project "$HUB_PROJECT" --catalog "$CATALOG" "${UNIT[@]}"
+          node scripts/issues.mjs --project "$HUB_PROJECT" --catalog "$CATALOG" "${UNIT[@]}" \
+            --test-result "$TEST_RESULT"

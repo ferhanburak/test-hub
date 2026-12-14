@@ -66,7 +66,14 @@ Supabase kullanan projeler `supabase: true` verir: workflow, Supabase CLI ile pr
 
 ## Bildirim
 
-Kritik öncelikli bir test kaldığında açılan Issue repo sahibine atanır. GitHub Mobile, atanan işler için telefona anlık bildirim gönderir; bunun için uygulamada bildirimleri açmak yeterlidir. Diğer öncelikler ve kararsız testler atanmadan açılır. Repo sahibi atanamıyorsa (örneğin bir organizasyon) Issue atamasız açılır.
+Kritik ya da yüksek öncelikli bir test kaldığında açılan Issue repo sahibine atanır. Orta ve düşük öncelikler ve kararsız testler atanmadan açılır. Repo sahibi atanamıyorsa (örneğin bir organizasyon) Issue atamasız açılır.
+
+Test işi kalır ama kalan kartlı bir test yoksa, örneğin kurulum, derleme ya da workflow hatasında, `run-crash` etiketli tek bir "Test koşusu çöktü" Issue'su açılır ve repo sahibine atanır. Çökme sürerse aynı Issue'ya her koşu için bir not düşülür; sonraki başarılı koşuda Issue kendiliğinden kapanır. Issue'da log yoktur, yalnızca koşu bağlantısı bulunur.
+
+Atanan Issue'lar için GitHub iki yoldan haber verir:
+
+- **Telefon:** GitHub Mobile'da bildirimler açık olmalı.
+- **E-posta:** GitHub → Settings → Notifications → "Participating, @mentions and custom" altında "Email" seçili olmalı.
 
 ## Proje analizi ve test üretimi (`/analyze`)
 

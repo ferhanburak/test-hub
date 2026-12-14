@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'vitest';
-import { createGitHubApi, sanitizeError, syncIssues } from '../../scripts/issues.mjs';
+import { createGitHubApi, sanitizeError, shouldAssign, syncIssues, syncRunHealth } from '../../scripts/issues.mjs';
 
 const CARD = { id: 'CLT-WEB-001', title: 'Form', line: 'web', priority: 'critical' };
 const RUN_1 = 'https://github.test/o/r/actions/runs/1/attempts/1';
@@ -109,11 +109,24 @@ describe('issue sync', () => {
     expect(api.issues[0].assignees).toEqual(['owner']);
   });
 
-  test('does not assign flaky or non-critical tests', async () => {
+  test('assigns the owner to a failed high-priority test', async () => {
+    await syncIssues({
+      api,
+      cards: [{ ...CARD, priority: 'high' }],
+      results: results('failed'),
+      project: 'celtikci',
+      runUrl: RUN_1,
+      assignee: 'owner',
+    });
+
+    expect(api.issues[0].assignees).toEqual(['owner']);
+  });
+
+  test('does not assign flaky or lower-priority tests', async () => {
     await sync(api, results('flaky'), RUN_1, { assignee: 'owner' });
     await syncIssues({
       api,
-      cards: [{ ...CARD, id: 'CLT-WEB-002', priority: 'high' }],
+      cards: [{ ...CARD, id: 'CLT-WEB-002', priority: 'medium' }],
       results: new Map([['CLT-WEB-002', { status: 'failed', errors: ['boom'] }]]),
       project: 'celtikci',
       runUrl: RUN_1,
@@ -141,6 +154,86 @@ describe('issue sync', () => {
     await sync(api, results('passed', []));
 
     expect(api.issues).toHaveLength(0);
+  });
+});
+
+describe('shouldAssign', () => {
+  test('assigns only failed critical and high tests', () => {
+    expect(shouldAssign({ card: { priority: 'critical' }, status: 'failed' })).toBe(true);
+    expect(shouldAssign({ card: { priority: 'high' }, status: 'failed' })).toBe(true);
+    expect(shouldAssign({ card: { priority: 'medium' }, status: 'failed' })).toBe(false);
+    expect(shouldAssign({ card: { priority: 'critical' }, status: 'flaky' })).toBe(false);
+    expect(shouldAssign({ card: undefined, status: 'failed' })).toBe(false);
+  });
+});
+
+describe('run health', () => {
+  let api;
+  beforeEach(() => {
+    api = fakeApi();
+  });
+  const health = (testResult, map = new Map(), runUrl = RUN_1) =>
+    syncRunHealth({ api, results: map, project: 'celtikci', runUrl, assignee: 'owner', testResult });
+
+  test('opens one assigned issue when the run fails without results', async () => {
+    expect(await health('failure')).toBe('opened');
+
+    expect(api.issues).toHaveLength(1);
+    expect(api.issues[0].title).toBe('[celtikci] Test koşusu çöktü');
+    expect(api.issues[0].body).toContain('<!-- test-hub:run-crash -->');
+    expect(api.issues[0].body).toContain(RUN_1);
+    expect(api.issues[0].labels).toEqual(['test-hub', 'project:celtikci', 'run-crash']);
+    expect(api.issues[0].assignees).toEqual(['owner']);
+  });
+
+  test('opens it when the run fails but only passing results came back', async () => {
+    expect(await health('failure', results('passed', []))).toBe('opened');
+  });
+
+  test('leaves a run explained by a failed test to the test issues', async () => {
+    expect(await health('failure', results('failed'))).toBeNull();
+    expect(api.issues).toHaveLength(0);
+  });
+
+  test('adds one note per run while it keeps crashing', async () => {
+    await health('failure');
+    expect(await health('failure', new Map(), RUN_2)).toBe('commented');
+    expect(await health('failure', new Map(), RUN_2)).toBeNull();
+
+    expect(api.issues).toHaveLength(1);
+    expect(api.issues[0].comments).toHaveLength(1);
+    expect(api.issues[0].comments[0].body).toContain(RUN_2);
+  });
+
+  test('closes the issue after a successful run', async () => {
+    await health('failure');
+    expect(await health('success', new Map(), RUN_2)).toBe('closed');
+
+    expect(api.issues[0].state).toBe('closed');
+  });
+
+  test('does nothing for a successful run without an issue or an unknown result', async () => {
+    expect(await health('success')).toBeNull();
+    expect(await health('')).toBeNull();
+    expect(api.issues).toHaveLength(0);
+  });
+
+  test('ignores open test issues of single cards', async () => {
+    await sync(api, results('failed'));
+    expect(await health('success', new Map(), RUN_2)).toBeNull();
+
+    expect(api.issues[0].state).toBe('open');
+  });
+
+  test('opens the issue unassigned when the owner cannot be assigned', async () => {
+    const create = api.createIssue;
+    api.createIssue = async (issue) => {
+      if (issue.assignees) throw Object.assign(new Error('GitHub API POST /issues failed: 422'), { status: 422 });
+      return create(issue);
+    };
+    expect(await health('failure')).toBe('opened');
+
+    expect(api.issues[0].assignees).toBeUndefined();
   });
 });
 

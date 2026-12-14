@@ -9,7 +9,13 @@ const BASE_LABEL = 'test-hub';
 const FLAKY_LABEL = 'flaky';
 // Failed tests are work to do in the project; flaky ones need a look first.
 const NEEDS_FIX_LABEL = 'needs-fix';
-const LABEL_COLORS = { [FLAKY_LABEL]: 'fbca04', [NEEDS_FIX_LABEL]: 'd73a4a' };
+// The test job failed without a failed test to explain it (setup, build or workflow error).
+const RUN_CRASH_LABEL = 'run-crash';
+const RUN_CRASH_MARKER = '<!-- test-hub:run-crash -->';
+const LABEL_COLORS = { [FLAKY_LABEL]: 'fbca04', [NEEDS_FIX_LABEL]: 'd73a4a', [RUN_CRASH_LABEL]: 'b60205' };
+// Failed tests with these priorities are assigned to the owner, so GitHub sends
+// a phone (GitHub Mobile) and e-mail notification.
+const ASSIGNED_PRIORITIES = new Set(['critical', 'high']);
 const MAX_ERROR_LENGTH = 3000;
 const SECRET_RE = /gh[pousr]_[A-Za-z0-9]{20,}|github_pat_\w{20,}|sk-[A-Za-z0-9_-]{20,}|eyJ[A-Za-z0-9_-]{20,}/g;
 
@@ -54,8 +60,25 @@ function labelsFor({ card, project, status }) {
   return labels;
 }
 
-// Issues for failed critical tests are assigned to `assignee` (the repository owner
-// in CI), so GitHub Mobile sends a push notification for them.
+export const shouldAssign = ({ card, status }) => status === 'failed' && ASSIGNED_PRIORITIES.has(card?.priority);
+
+// An owner that cannot be assigned (e.g. an organization) must not block the issue.
+async function createIssue(api, issue, assignee) {
+  if (!assignee) return api.createIssue(issue);
+  try {
+    return await api.createIssue({ ...issue, assignees: [assignee] });
+  } catch (error) {
+    if (error.status !== 422) throw error;
+    return api.createIssue(issue);
+  }
+}
+
+const notedIn = async (api, issue, runUrl) =>
+  issue.body?.includes(runUrl) ||
+  (await api.listComments(issue.number)).some((comment) => comment.body?.includes(runUrl));
+
+// Issues for failed critical and high tests are assigned to `assignee` (the
+// repository owner in CI), so GitHub notifies them on the phone and by e-mail.
 export async function syncIssues({ api, cards, results, project, runUrl, assignee }) {
   const cardsById = new Map(cards.map((card) => [card.id, card]));
   const openById = new Map();
@@ -95,22 +118,12 @@ export async function syncIssues({ api, cards, results, project, runUrl, assigne
         body: issueBody({ id, card, result, runUrl }),
         labels,
       };
-      const assign = assignee && card?.priority === 'critical' && result.status === 'failed';
-      try {
-        await api.createIssue(assign ? { ...newIssue, assignees: [assignee] } : newIssue);
-      } catch (error) {
-        // An owner that cannot be assigned (e.g. an organization) must not block the issue.
-        if (!assign || error.status !== 422) throw error;
-        await api.createIssue(newIssue);
-      }
+      await createIssue(api, newIssue, shouldAssign({ card, status: result.status }) ? assignee : undefined);
       summary.opened.push(id);
       continue;
     }
 
-    const alreadyNoted =
-      issue.body?.includes(runUrl) ||
-      (await api.listComments(issue.number)).some((comment) => comment.body?.includes(runUrl));
-    if (alreadyNoted) continue;
+    if (await notedIn(api, issue, runUrl)) continue;
 
     await api.comment(
       issue.number,
@@ -120,6 +133,50 @@ export async function syncIssues({ api, cards, results, project, runUrl, assigne
     summary.commented.push(id);
   }
   return summary;
+}
+
+// Keeps one assigned issue open while the test job fails without a failed test
+// to explain it, and closes it after the next successful run. The issue holds
+// no log text: the run link is enough and logs may hold project details.
+export async function syncRunHealth({ api, results, project, runUrl, assignee, testResult }) {
+  const issue = (await api.listOpenIssues(BASE_LABEL)).find((item) => item.body?.includes(RUN_CRASH_MARKER));
+  const explained = [...results.values()].some((result) => result.status === 'failed');
+
+  if (testResult === 'success') {
+    if (!issue) return null;
+    await api.comment(issue.number, `Test koşusu yeniden tamamlandı, kayıt kapatılıyor.\n\nKoşu: ${runUrl}`);
+    await api.closeIssue(issue.number);
+    return 'closed';
+  }
+  if (testResult !== 'failure' || explained) return null;
+
+  if (issue) {
+    if (await notedIn(api, issue, runUrl)) return null;
+    await api.comment(issue.number, `Test koşusu yine sonuç vermeden kaldı.\n\nKoşu: ${runUrl}`);
+    return 'commented';
+  }
+
+  const labels = [BASE_LABEL, `project:${project}`, RUN_CRASH_LABEL];
+  for (const label of labels) await api.ensureLabel(label);
+  await createIssue(
+    api,
+    {
+      title: `[${project}] Test koşusu çöktü`,
+      body: [
+        RUN_CRASH_MARKER,
+        `## ${project}: test koşusu çöktü`,
+        '',
+        'Test işi kaldı ama kalan bir kartlı test yok. Kurulum, derleme ya da workflow hatası olabilir; kartı olmayan bir test de kalmış olabilir.',
+        '',
+        `- **Koşu:** ${runUrl}`,
+        '',
+        'Ayrıntı koşu kaydındadır. Sonraki başarılı koşuda bu kayıt kendiliğinden kapanır.',
+      ].join('\n'),
+      labels,
+    },
+    assignee,
+  );
+  return 'opened';
 }
 
 // Waits before reading again after a server or network error.
@@ -215,7 +272,9 @@ async function main() {
       project: { type: 'string', default: 'celtikci' },
       results: { type: 'string', default: 'reports/results.json' },
       unit: { type: 'string', multiple: true, default: ['reports/unit.json'] },
-    catalog: { type: 'string' },
+      catalog: { type: 'string' },
+      // The test job's result (success, failure); a failure without results opens a run-crash issue.
+      'test-result': { type: 'string', default: '' },
     },
   });
   const {
@@ -232,11 +291,6 @@ async function main() {
   }
 
   const { results, found } = loadResults({ playwright: args.results, unit: args.unit });
-  if (!found) {
-    console.log('No test results found, skipping issue sync.');
-    return;
-  }
-
   const server = GITHUB_SERVER_URL || 'https://github.com';
   const runUrl = `${server}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT || 1}`;
   const api = createGitHubApi({
@@ -244,15 +298,16 @@ async function main() {
     token: GITHUB_TOKEN,
     baseUrl: GITHUB_API_URL || 'https://api.github.com',
   });
-  const summary = await syncIssues({
-    api,
-    cards: readCards(args.project, args.catalog),
-    results,
-    project: args.project,
-    runUrl,
-    assignee: GITHUB_REPOSITORY_OWNER,
-  });
-  console.log(JSON.stringify(summary));
+  const common = { api, results, project: args.project, runUrl, assignee: GITHUB_REPOSITORY_OWNER };
+
+  if (found) {
+    const summary = await syncIssues({ ...common, cards: readCards(args.project, args.catalog) });
+    console.log(JSON.stringify(summary));
+  } else {
+    console.log('No test results found, skipping test issues.');
+  }
+  const crash = await syncRunHealth({ ...common, testResult: args['test-result'] });
+  if (crash) console.log(`Run-crash issue: ${crash}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
