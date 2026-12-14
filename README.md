@@ -68,6 +68,14 @@ Supabase kullanan projeler `supabase: true` verir: workflow, Supabase CLI ile pr
 
 Proje reposunda açılan her pull request'e test-hub tek bir yorum yazar ve her koşuda o yorumu günceller: geçen, kalan ve kararsız test sayıları, kalan ve kararsız testlerin listesi (önceliğe göre), rapor ve ekran görüntüleri için koşu bağlantısı. Hata metni yoruma yazılmaz. Fork'lardan ve Dependabot'tan gelen PR'larda yorum yazılmaz, çünkü onların token'ı yazamaz. Yorum yazılamazsa PR kırmızıya dönmez. Bunun için projenin `test-hub.yml` dosyasında `test` işinin izinlerinde `pull-requests: write` bulunmalıdır (şablonlarda var). GitHub, PR'a yorumu `issues: write` ile yazdırmaz. İzin yoksa yorum atlanır ve koşuda bir uyarı görünür.
 
+## Erişilebilirlik (axe)
+
+Çeltikci (`CLT-WEB-028`) ve SoundApp (`SND-WEB-041`) yerel testleri her sayfayı `@axe-core/playwright` ile WCAG 2.1 A/AA kurallarına göre tarar. Ortak yardımcı `tests/a11y.mjs`, sınıflandırma `scripts/lib/a11y.mjs` içindedir.
+
+- Yeni bir ciddi (serious) ya da kritik (critical) bulgu testi kaldırır.
+- Projede henüz düzeltilmemiş bulgular spec dosyasındaki `KNOWN` listesinde durur. Testi kaldırmazlar, raporda `a11y-known` notu olarak görünürler. Bulgu düzeltilince listeden çıkarılır.
+- Daha hafif bulgular yalnızca `a11y-minor` notu olarak yazılır.
+
 ## Bildirim
 
 Kritik ya da yüksek öncelikli bir test kaldığında açılan Issue repo sahibine atanır. Orta ve düşük öncelikler ve kararsız testler atanmadan açılır. Repo sahibi atanamıyorsa (örneğin bir organizasyon) Issue atamasız açılır.
