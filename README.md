@@ -64,6 +64,10 @@ Uygulama dışındaki testler (ör. backend fonksiyonları, güvenlik kuralları
 
 Supabase kullanan projeler `supabase: true` verir: workflow, Supabase CLI ile projenin `supabase/migrations` dosyalarını uygulanmış bir Postgres başlatır ve testlere `SUPABASE_DB_URL` ortam değişkenini verir. RLS testleri bu bağlantıyla `authenticated` ve `anon` rollerine geçip başka kullanıcının satırlarına erişmeyi dener. Docker gerektirdiği için bu testler lokalde `SUPABASE_DB_URL` yoksa atlanır.
 
+## PR özeti
+
+Proje reposunda açılan her pull request'e test-hub tek bir yorum yazar ve her koşuda o yorumu günceller: geçen, kalan ve kararsız test sayıları, kalan ve kararsız testlerin listesi (önceliğe göre), rapor ve ekran görüntüleri için koşu bağlantısı. Hata metni yoruma yazılmaz. Fork'lardan ve Dependabot'tan gelen PR'larda yorum yazılmaz, çünkü onların token'ı yazamaz. Yorum yazılamazsa PR kırmızıya dönmez. Proje workflow'larında ek izin gerekmez; mevcut `issues: write` yeterlidir.
+
 ## Bildirim
 
 Kritik ya da yüksek öncelikli bir test kaldığında açılan Issue repo sahibine atanır. Orta ve düşük öncelikler ve kararsız testler atanmadan açılır. Repo sahibi atanamıyorsa (örneğin bir organizasyon) Issue atamasız açılır.
@@ -158,6 +162,7 @@ Projelerin test durumunu gösteren salt okunur bir React PWA. Veriyi tarayıcıd
 - **Kartlar:** Projenin `tests/catalog/` klasöründen okunur. test-hub'da `catalog/<proje>/` klasörü varsa o kullanılır; şu an hiçbir proje için yok.
 - **Durum:** Açık `test-hub` Issue'su olan kart "kaldı" ya da "kararsız" görünür, diğerleri kartta yazan durumla görünür.
 - **Proje sağlığı:** Ana daldaki son `test-hub.yml` koşusundan gelir.
+- **Eğilim:** Son 20 ana dal koşusunun başarı oranı ve ortalama süresi, ayrıca en sık kararsız kalan testler (`flaky` etiketli Issue geçmişinden).
 
 Ekranlar:
 

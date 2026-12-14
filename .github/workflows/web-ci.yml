@@ -197,3 +197,56 @@ jobs:
           node scripts/issues.mjs --project "$HUB_PROJECT" --catalog "$CATALOG" --results ../results/results.json \
             --unit ../results/unit.json --unit ../results/project-unit.json \
             --test-result "$TEST_RESULT"
+
+  # One summary comment per pull request, updated on every run. Like sync-issues it
+  # never installs or runs project code. Skipped for forks and Dependabot, whose
+  # tokens cannot write; a failed comment does not fail the pull request.
+  pr-summary:
+    needs: test
+    if: ${{ always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' && (needs.test.result == 'success' || needs.test.result == 'failure') }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out test-hub
+        uses: actions/checkout@v4
+        with:
+          repository: ferhanburak/test-hub
+          ref: ${{ inputs.hub-ref }}
+          path: hub
+          persist-credentials: false
+
+      - name: Check out project test cards
+        uses: actions/checkout@v4
+        with:
+          path: target
+          sparse-checkout: tests/catalog
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Download results
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: test-hub-results-${{ inputs.project }}-${{ github.run_attempt }}
+          path: results
+
+      - name: Comment on the pull request
+        working-directory: hub
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HUB_PROJECT: ${{ inputs.project }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          TEST_RESULT: ${{ needs.test.result }}
+        run: |
+          if [ -d "catalog/$HUB_PROJECT" ]; then CATALOG="catalog/$HUB_PROJECT"; else CATALOG="../target/tests/catalog"; fi
+          node scripts/pr-comment.mjs --project "$HUB_PROJECT" --pr "$PR_NUMBER" --catalog "$CATALOG" \
+            --results ../results/results.json --unit ../results/unit.json --unit ../results/project-unit.json \
+            --test-result "$TEST_RESULT"

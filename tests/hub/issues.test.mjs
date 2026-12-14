@@ -328,6 +328,7 @@ describe('GitHub API client', () => {
     const writes = [
       (api) => api.createIssue({ title: 'x' }),
       (api) => api.comment(1, 'x'),
+      (api) => api.updateComment(1, 'x'),
       (api) => api.closeIssue(1),
       (api) => api.addLabels(1, ['x']),
       (api) => api.ensureLabel('x'),

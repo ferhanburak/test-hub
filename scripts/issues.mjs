@@ -256,6 +256,7 @@ export function createGitHubApi({
     listComments: (number) => paginate(`/issues/${number}/comments?per_page=100`),
     createIssue: (issue) => send('POST', '/issues', issue),
     comment: (number, body) => send('POST', `/issues/${number}/comments`, { body }),
+    updateComment: (id, body) => send('PATCH', `/issues/comments/${id}`, { body }),
     closeIssue: (number) => send('PATCH', `/issues/${number}`, { state: 'closed', state_reason: 'completed' }),
     addLabels: (number, labels) => send('POST', `/issues/${number}/labels`, { labels }),
     ensureLabel: async (name) => {

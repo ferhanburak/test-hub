@@ -2,11 +2,13 @@ import { describe, expect, test } from 'vitest';
 import {
   addNote,
   createClient,
+  flakyHistory,
   listRepos,
   loadProject,
   parseCard,
   projectFromRepo,
   releaseReadiness,
+  runTrend,
   startAnalysis,
   summarize,
 } from '../../ui/src/lib/data.js';
@@ -87,6 +89,58 @@ function fakeFetch(routes) {
   return impl;
 }
 
+describe('runTrend', () => {
+  const run = (conclusion, start, end, status = 'completed') => ({
+    status,
+    conclusion,
+    run_started_at: start,
+    updated_at: end,
+  });
+
+  test('gives the pass rate and average minutes of finished runs', () => {
+    const trend = runTrend([
+      run('success', '2026-12-01T10:00:00Z', '2026-12-01T10:04:00Z'),
+      run('failure', '2026-12-01T11:00:00Z', '2026-12-01T11:06:00Z'),
+      run('success', '2026-12-01T12:00:00Z', '2026-12-01T12:05:00Z'),
+      run('success', '2026-12-01T13:00:00Z', '2026-12-01T13:05:00Z'),
+      run(null, '2026-12-01T14:00:00Z', '2026-12-01T14:01:00Z', 'in_progress'),
+      run('cancelled', '2026-12-01T15:00:00Z', '2026-12-01T15:01:00Z'),
+    ]);
+
+    expect(trend).toEqual({ count: 4, passRate: 75, avgMinutes: 5 });
+  });
+
+  test('is empty without finished runs', () => {
+    expect(runTrend([])).toBeNull();
+    expect(runTrend([run(null, null, null, 'queued')])).toBeNull();
+  });
+});
+
+describe('flakyHistory', () => {
+  const flaky = (id, created_at, state = 'closed') => ({ ...issue(id), created_at, state });
+
+  test('ranks tests by flaky spells, then by the latest one', () => {
+    const top = flakyHistory([
+      flaky('SND-WEB-001', '2026-12-01T00:00:00Z'),
+      flaky('SND-WEB-002', '2026-12-03T00:00:00Z', 'open'),
+      flaky('SND-WEB-001', '2026-12-05T00:00:00Z'),
+      flaky('SND-WEB-003', '2026-12-04T00:00:00Z'),
+      { number: 9, body: 'no marker', created_at: '2026-12-06T00:00:00Z', state: 'open' },
+    ]);
+
+    expect(top).toEqual([
+      { id: 'SND-WEB-001', times: 2, last: '2026-12-05T00:00:00Z', open: false },
+      { id: 'SND-WEB-003', times: 1, last: '2026-12-04T00:00:00Z', open: false },
+      { id: 'SND-WEB-002', times: 1, last: '2026-12-03T00:00:00Z', open: true },
+    ]);
+  });
+
+  test('keeps only the top entries', () => {
+    const issues = ['001', '002', '003'].map((n, i) => flaky(`SND-WEB-${n}`, `2026-12-0${i + 1}T00:00:00Z`));
+    expect(flakyHistory(issues, 2).map((entry) => entry.id)).toEqual(['SND-WEB-003', 'SND-WEB-002']);
+  });
+});
+
 describe('loadProject', () => {
   const project = {
     key: 'demo',
@@ -95,12 +149,15 @@ describe('loadProject', () => {
   };
   const routes = {
     'https://api.github.com/repos/o/demo': { default_branch: 'main', private: false, html_url: 'https://github.com/o/demo' },
-    'https://api.github.com/repos/o/demo/actions/workflows/test-hub.yml/runs?per_page=20': {
+    'https://api.github.com/repos/o/demo/actions/workflows/test-hub.yml/runs?per_page=50': {
       workflow_runs: [{ id: 9, event: 'push', conclusion: 'success' }],
     },
     'https://api.github.com/repos/o/demo/issues?state=open&labels=test-hub&per_page=100': [
       issue('MLK-MOB-002'),
       { number: 5, pull_request: {}, body: '' },
+    ],
+    'https://api.github.com/repos/o/demo/issues?state=all&labels=test-hub,flaky&per_page=100': [
+      { ...issue('MLK-MOB-001'), state: 'closed', created_at: '2026-12-01T00:00:00Z' },
     ],
     'https://api.github.com/repos/o/demo/contents/tests/catalog?ref=main': [
       { type: 'file', name: 'MLK-MOB-001.md', path: 'tests/catalog/MLK-MOB-001.md' },
@@ -121,6 +178,9 @@ describe('loadProject', () => {
     ]);
     expect(summary.openIssues).toBe(1);
     expect(summary.lastRun.id).toBe(9);
+    expect(summary.flakyTop).toEqual([
+      { id: 'MLK-MOB-001', times: 1, last: '2026-12-01T00:00:00Z', open: false, title: null },
+    ]);
     expect(fetchImpl.calls.every((call) => !call.init.headers.Authorization)).toBe(true);
   });
 

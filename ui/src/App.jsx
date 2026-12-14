@@ -528,7 +528,31 @@ function ProjectDetail({ project, entry, token, onRefresh }) {
             Son: {data.lastRun.conclusion ?? data.lastRun.status} · {data.lastRun.event} · {ago(data.lastRun.created_at)}
           </p>
         )}
+        {data.trend && (
+          <p className="muted small">
+            Son {data.trend.count} koşunun %{data.trend.passRate}'i başarılı
+            {data.trend.avgMinutes !== null && <> · ortalama {data.trend.avgMinutes.toLocaleString('tr-TR')} dk</>}
+          </p>
+        )}
       </section>
+
+      {data.flakyTop?.length > 0 && (
+        <section>
+          <h3>Sık kararsız kalan testler</h3>
+          <ul className="flaky-list">
+            {data.flakyTop.map((entry) => (
+              <li key={entry.id}>
+                <span className="mono">{entry.id}</span> {entry.title ?? ''}
+                <span className="muted small">
+                  {' '}
+                  · {entry.times} kez · son {ago(entry.last)}
+                </span>{' '}
+                {entry.open && <Badge tone="warn">açık</Badge>}
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <section>
         <div className="chips" role="tablist">
