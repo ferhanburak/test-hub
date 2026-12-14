@@ -191,7 +191,9 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           HUB_PROJECT: ${{ inputs.project }}
+          TEST_RESULT: ${{ needs.test.result }}
         run: |
           if [ -d "catalog/$HUB_PROJECT" ]; then CATALOG="catalog/$HUB_PROJECT"; else CATALOG="../target/tests/catalog"; fi
           node scripts/issues.mjs --project "$HUB_PROJECT" --catalog "$CATALOG" --results ../results/results.json \
-            --unit ../results/unit.json --unit ../results/project-unit.json
+            --unit ../results/unit.json --unit ../results/project-unit.json \
+            --test-result "$TEST_RESULT"
