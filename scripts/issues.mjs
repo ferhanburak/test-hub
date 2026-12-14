@@ -12,7 +12,8 @@ const NEEDS_FIX_LABEL = 'needs-fix';
 // The test job failed without a failed test to explain it (setup, build or workflow error).
 const RUN_CRASH_LABEL = 'run-crash';
 const RUN_CRASH_MARKER = '<!-- test-hub:run-crash -->';
-const LABEL_COLORS = { [FLAKY_LABEL]: 'fbca04', [NEEDS_FIX_LABEL]: 'd73a4a', [RUN_CRASH_LABEL]: 'b60205' };
+const LABEL_COLORS = { [FLAKY_LABEL]: 'fbca04', [NEEDS_FIX_LABEL]: 'd73a4a', [RUN_CRASH_LABEL]: 'b60205', 'live-down': 'b60205' };
+// live-down is used by scripts/live-watch.mjs.
 // Failed tests with these priorities are assigned to the owner, so GitHub sends
 // a phone (GitHub Mobile) and e-mail notification.
 const ASSIGNED_PRIORITIES = new Set(['critical', 'high']);
@@ -63,7 +64,7 @@ function labelsFor({ card, project, status }) {
 export const shouldAssign = ({ card, status }) => status === 'failed' && ASSIGNED_PRIORITIES.has(card?.priority);
 
 // An owner that cannot be assigned (e.g. an organization) must not block the issue.
-async function createIssue(api, issue, assignee) {
+export async function createIssue(api, issue, assignee) {
   if (!assignee) return api.createIssue(issue);
   try {
     return await api.createIssue({ ...issue, assignees: [assignee] });
@@ -73,7 +74,7 @@ async function createIssue(api, issue, assignee) {
   }
 }
 
-const notedIn = async (api, issue, runUrl) =>
+export const notedIn = async (api, issue, runUrl) =>
   issue.body?.includes(runUrl) ||
   (await api.listComments(issue.number)).some((comment) => comment.body?.includes(runUrl));
 

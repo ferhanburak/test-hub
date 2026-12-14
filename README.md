@@ -77,6 +77,17 @@ Atanan Issue'lar için GitHub iki yoldan haber verir:
 
 Bildirimlerin geldiğini denemek için Actions sekmesinde **notify-test → Run workflow** çalıştır. Bot, repo sahibine atanmış bir "Bildirim denemesi" Issue'su açar; bildirim gelince Issue kapatılır. Issue'yu elle açmak işe yaramaz, çünkü GitHub kişiye kendi yaptığı işlem için bildirim göndermez.
 
+## Canlı site izleme (`live-watch`)
+
+`live-watch` workflow'u saatte bir canlı siteleri kontrol eder. Site listesi `live-sites.json` dosyasındadır:
+
+- Tarayıcı testi olan siteler (`browserTests: true`) kendi salt okunur `live` testlerini çalıştırır.
+- Diğerleri için sayfanın 200 döndüğü ve `expect` metnini içerdiği kontrol edilir. Kontrol iki kez daha denenir, tek bir yavaş yanıt alarm vermez.
+
+Yanıt vermeyen her site için `live-down` etiketli tek bir Issue açılır ve repo sahibine atanır; telefon ve e-posta bildirimi gelir. Site düzelince Issue kendiliğinden kapanır. test-hub public olduğu için Issue'da yalnızca site adı, adres, kısa neden ve koşu bağlantısı bulunur; Actions dakikası harcanmaz.
+
+Elle denemek için Actions sekmesinde **live-watch → Run workflow**. GitHub, 60 gün commit almayan public repolarda zamanlanmış workflow'ları durdurur ve bunu e-postayla bildirir; o durumda workflow Actions sekmesinden yeniden açılır.
+
 ## Proje analizi ve test üretimi (`/analyze`)
 
 test-hub klasöründe açılan bir Claude Code oturumunda:

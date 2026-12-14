@@ -1,0 +1,84 @@
+name: live-watch
+
+# Checks the live sites every hour. Sites with browser tests run their read-only
+# `live` suite; the rest get a plain page check (live-sites.json). A site that
+# is down gets one `live-down` issue assigned to the owner (phone and e-mail
+# alert), closed again once it answers. test-hub is public, so this costs no
+# Actions minutes, and the issues hold only the site name, reason and run link.
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-watch
+  cancel-in-progress: false
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      celtikci: ${{ steps.celtikci.outcome }}
+      soundapp: ${{ steps.soundapp.outcome }}
+    env:
+      CI: 'true'
+      HUB_SUITE: live
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install Playwright browsers
+        run: |
+          BROWSERS=$(for p in celtikci soundapp; do node scripts/browsers.mjs --project "$p" --suite live; done | tr ' ' '\n' | sort -u | tr '\n' ' ')
+          npx playwright install --with-deps $BROWSERS
+
+      - name: Çeltikci live tests
+        id: celtikci
+        continue-on-error: true
+        env:
+          HUB_PROJECT: celtikci
+        run: npx playwright test --reporter=line
+
+      - name: SoundApp live tests
+        id: soundapp
+        continue-on-error: true
+        env:
+          HUB_PROJECT: soundapp
+        run: npx playwright test --reporter=line
+
+  # Holds the only write token and runs no browser tests.
+  sync:
+    needs: browser
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Check sites and sync issues
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CELTIKCI: ${{ needs.browser.outputs.celtikci }}
+          SOUNDAPP: ${{ needs.browser.outputs.soundapp }}
+        run: node scripts/live-watch.mjs --result "celtikci=$CELTIKCI" --result "soundapp=$SOUNDAPP"
