@@ -54,15 +54,24 @@ export function renderPrComment({ project, cards, results, found, runUrl, testRe
 }
 
 export async function upsertPrComment({ api, pr, body }) {
-  const existing = (await api.listComments(pr)).find((comment) => comment.body?.includes(PR_MARKER));
-  if (existing) {
-    if (existing.body === body) return 'unchanged';
-    await api.updateComment(existing.id, body);
-    return 'updated';
+  try {
+    const existing = (await api.listComments(pr)).find((comment) => comment.body?.includes(PR_MARKER));
+    if (existing) {
+      if (existing.body === body) return 'unchanged';
+      await api.updateComment(existing.id, body);
+      return 'updated';
+    }
+    await api.comment(pr, body);
+    return 'created';
+  } catch (error) {
+    // The project's workflow did not grant pull-requests: write; skip quietly.
+    if (error.status === 403) return 'forbidden';
+    throw error;
   }
-  await api.comment(pr, body);
-  return 'created';
 }
+
+export const FORBIDDEN_HINT =
+  "::warning::PR yorumu yazılamadı (403). Projenin test-hub.yml dosyasında test işine 'pull-requests: write' izni eklenmeli.";
 
 async function main() {
   const { values: args } = parseArgs({
@@ -93,7 +102,8 @@ async function main() {
     testResult: args['test-result'],
   });
   const api = createGitHubApi({ repo: GITHUB_REPOSITORY, token: GITHUB_TOKEN, baseUrl: GITHUB_API_URL || 'https://api.github.com' });
-  console.log(`PR comment: ${await upsertPrComment({ api, pr, body })}`);
+  const outcome = await upsertPrComment({ api, pr, body });
+  console.log(outcome === 'forbidden' ? FORBIDDEN_HINT : `PR comment: ${outcome}`);
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

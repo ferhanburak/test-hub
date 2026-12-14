@@ -19,6 +19,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: write
     uses: ferhanburak/test-hub/.github/workflows/web-ci.yml@main
     with:
       project: celtikci

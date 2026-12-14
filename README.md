@@ -66,7 +66,7 @@ Supabase kullanan projeler `supabase: true` verir: workflow, Supabase CLI ile pr
 
 ## PR özeti
 
-Proje reposunda açılan her pull request'e test-hub tek bir yorum yazar ve her koşuda o yorumu günceller: geçen, kalan ve kararsız test sayıları, kalan ve kararsız testlerin listesi (önceliğe göre), rapor ve ekran görüntüleri için koşu bağlantısı. Hata metni yoruma yazılmaz. Fork'lardan ve Dependabot'tan gelen PR'larda yorum yazılmaz, çünkü onların token'ı yazamaz. Yorum yazılamazsa PR kırmızıya dönmez. Proje workflow'larında ek izin gerekmez; mevcut `issues: write` yeterlidir.
+Proje reposunda açılan her pull request'e test-hub tek bir yorum yazar ve her koşuda o yorumu günceller: geçen, kalan ve kararsız test sayıları, kalan ve kararsız testlerin listesi (önceliğe göre), rapor ve ekran görüntüleri için koşu bağlantısı. Hata metni yoruma yazılmaz. Fork'lardan ve Dependabot'tan gelen PR'larda yorum yazılmaz, çünkü onların token'ı yazamaz. Yorum yazılamazsa PR kırmızıya dönmez. Bunun için projenin `test-hub.yml` dosyasında `test` işinin izinlerinde `pull-requests: write` bulunmalıdır (şablonlarda var). GitHub, PR'a yorumu `issues: write` ile yazdırmaz. İzin yoksa yorum atlanır ve koşuda bir uyarı görünür.
 
 ## Bildirim
 
