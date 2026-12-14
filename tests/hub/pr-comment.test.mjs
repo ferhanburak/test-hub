@@ -80,6 +80,15 @@ describe('upsertPrComment', () => {
     expect(existing.calls).toEqual([['update', 5, `${PR_MARKER}\nB`]]);
   });
 
+  test('skips when the token may not comment', async () => {
+    const forbidden = Object.assign(new Error('403'), { status: 403 });
+    const api = { ...fakeApi([]), comment: async () => Promise.reject(forbidden) };
+    expect(await upsertPrComment({ api, pr: 7, body: 'x' })).toBe('forbidden');
+
+    const broken = { ...fakeApi([]), comment: async () => Promise.reject(Object.assign(new Error('500'), { status: 500 })) };
+    await expect(upsertPrComment({ api: broken, pr: 7, body: 'x' })).rejects.toThrow('500');
+  });
+
   test('leaves an unchanged comment alone', async () => {
     const api = fakeApi([{ id: 5, body: `${PR_MARKER}\nA` }]);
     expect(await upsertPrComment({ api, pr: 7, body: `${PR_MARKER}\nA` })).toBe('unchanged');

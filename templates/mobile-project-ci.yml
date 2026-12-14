@@ -27,6 +27,7 @@ jobs:
     permissions:
       contents: read
       issues: write
+      pull-requests: write
     uses: ferhanburak/test-hub/.github/workflows/mobile-ci.yml@main
     with:
       project: tracksnap
