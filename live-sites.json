@@ -1,0 +1,6 @@
+[
+  { "site": "celtikci", "url": "https://celtikci.av.tr", "browserTests": true },
+  { "site": "soundapp", "url": "https://sound-app-v1.vercel.app", "browserTests": true },
+  { "site": "tracksnap-web", "url": "https://carfollow.vercel.app", "expect": "CRUISER" },
+  { "site": "balsa", "url": "https://www.balsadekor.com", "expect": "Balsa Dekor" }
+]
