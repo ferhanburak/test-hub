@@ -71,6 +71,41 @@ export function issueCardId(issue) {
   return issue.body?.match(ISSUE_MARKER_RE)?.[1] ?? null;
 }
 
+const RUN_TREND_SIZE = 20;
+
+// Pass rate and average duration of the finished main-branch runs.
+export function runTrend(runs) {
+  const finished = runs.filter((run) => run.status === 'completed' && ['success', 'failure'].includes(run.conclusion));
+  if (!finished.length) return null;
+  const passed = finished.filter((run) => run.conclusion === 'success').length;
+  const minutes = finished
+    .map((run) => (new Date(run.updated_at) - new Date(run.run_started_at ?? run.created_at)) / 60_000)
+    .filter((value) => Number.isFinite(value) && value >= 0);
+  const average = minutes.length ? minutes.reduce((sum, value) => sum + value, 0) / minutes.length : null;
+  return {
+    count: finished.length,
+    passRate: Math.round((passed * 100) / finished.length),
+    avgMinutes: average === null ? null : Math.round(average * 10) / 10,
+  };
+}
+
+// Tests that turned flaky most often: one test-hub issue per flaky spell.
+export function flakyHistory(issues, limit = 5) {
+  const byId = new Map();
+  for (const issue of issues) {
+    const id = issueCardId(issue);
+    if (!id) continue;
+    const entry = byId.get(id) ?? { id, times: 0, last: null, open: false };
+    entry.times += 1;
+    if (!entry.last || issue.created_at > entry.last) entry.last = issue.created_at;
+    if (issue.state === 'open') entry.open = true;
+    byId.set(id, entry);
+  }
+  return [...byId.values()]
+    .sort((a, b) => b.times - a.times || String(b.last).localeCompare(String(a.last)))
+    .slice(0, limit);
+}
+
 // Combines cards, open issues and runs into what the screens show.
 export function summarize({ project, cards, issues, runs }) {
   const issueById = new Map();
@@ -104,7 +139,8 @@ export function summarize({ project, cards, issues, runs }) {
     rows,
     counts,
     lastRun,
-    recentRuns: mainRuns.slice(0, 10),
+    recentRuns: mainRuns.slice(0, RUN_TREND_SIZE),
+    trend: runTrend(mainRuns.slice(0, RUN_TREND_SIZE)),
     openIssues: issues.length,
     criticalFailures,
     orphanIssues,
@@ -121,12 +157,13 @@ export async function loadProject(client, project) {
   const repo = await client.json(`/repos/${project.repo}`);
   if (!repo) return { project, needsToken: !client.authenticated, missing: client.authenticated };
 
-  const [runsPage, issues, catalogRepo, analyzeRuns, docs] = await Promise.all([
-    client.json(`/repos/${project.repo}/actions/workflows/test-hub.yml/runs?per_page=20`),
+  const [runsPage, issues, catalogRepo, analyzeRuns, docs, flakyIssues] = await Promise.all([
+    client.json(`/repos/${project.repo}/actions/workflows/test-hub.yml/runs?per_page=50`),
     client.json(`/repos/${project.repo}/issues?state=open&labels=test-hub&per_page=100`),
     project.catalog.repo === project.repo ? repo : client.json(`/repos/${project.catalog.repo}`),
     client.json(`/repos/${project.repo}/actions/workflows/${ANALYZE_WORKFLOW}/runs?per_page=5`),
     client.json(`/repos/${project.repo}/contents/docs/analysis?ref=${encodeURIComponent(repo.default_branch)}`),
+    client.json(`/repos/${project.repo}/issues?state=all&labels=test-hub,flaky&per_page=100`),
   ]);
   const ref = catalogRepo?.default_branch ?? 'main';
   const listing = (await client.json(`/repos/${project.catalog.repo}/contents/${encodePath(project.catalog.path)}?ref=${ref}`)) ?? [];
@@ -141,8 +178,13 @@ export async function loadProject(client, project) {
     runs: runsPage?.workflow_runs ?? [],
   });
   const docNames = new Set((Array.isArray(docs) ? docs : []).map((entry) => entry.name));
+  const titles = new Map(cards.map((card) => [card.id, card.title]));
   return {
     ...summary,
+    flakyTop: flakyHistory((flakyIssues ?? []).filter((issue) => !issue.pull_request)).map((entry) => ({
+      ...entry,
+      title: titles.get(entry.id) ?? null,
+    })),
     analysis: {
       // null: the project has no test-hub-analyze.yml yet.
       enabled: analyzeRuns !== null,

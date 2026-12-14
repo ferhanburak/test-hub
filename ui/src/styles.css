@@ -288,6 +288,16 @@ section {
   list-style: none;
 }
 
+.runs {
+  flex-wrap: wrap;
+}
+
+.flaky-list {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.7;
+}
+
 .run {
   display: block;
   width: 18px;
