@@ -125,8 +125,8 @@ jobs:
           working-directory: target/${{ inputs.working-directory }}
           script: |
             adb install -r "$RUNNER_TEMP/app.apk"
-            mkdir -p "$RUNNER_TEMP/results"
-            maestro test "$FLOWS" --format junit --output "$RUNNER_TEMP/results/maestro.xml" --debug-output "$RUNNER_TEMP/maestro-debug"
+            mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/maestro-debug"
+            maestro test "$FLOWS" --format junit --output "$RUNNER_TEMP/results/maestro.xml" --debug-output "$RUNNER_TEMP/maestro-debug" || { adb exec-out screencap -p > "$RUNNER_TEMP/maestro-debug/last-screen.png"; adb logcat -d -s ReactNativeJS:V AndroidRuntime:E ReactNative:V > "$RUNNER_TEMP/maestro-debug/app-log.txt"; cp -r "$HOME/.maestro/tests" "$RUNNER_TEMP/maestro-debug/" 2>/dev/null; exit 1; }
 
       - name: Upload results
         if: always()
