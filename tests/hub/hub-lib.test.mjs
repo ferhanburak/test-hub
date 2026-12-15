@@ -181,6 +181,7 @@ describe('buildReport', () => {
 
   test('recognises device cards by env', () => {
     expect(isDeviceCard({ env: 'e2e-device' })).toBe(true);
+    expect(isDeviceCard({ env: 'e2e-emulator' })).toBe(true);
     expect(isDeviceCard({ env: 'unit' })).toBe(false);
   });
 });

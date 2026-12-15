@@ -169,9 +169,9 @@ export function loadResults({ playwright, unit }) {
   return { results, found };
 }
 
-// Cards that only run on a real device (Maestro) never run in CI. They are
-// listed apart so they do not look like missing tests.
-const DEVICE_ENVS = new Set(['e2e-device']);
+// Maestro cards do not run on every commit: e2e-device runs on a phone, e2e-emulator
+// in the weekly emulator job. They are listed apart so they do not look like missing tests.
+const DEVICE_ENVS = new Set(['e2e-device', 'e2e-emulator']);
 export const isDeviceCard = (card) => DEVICE_ENVS.has(card.env);
 
 export function buildReport({ project, cards, results }) {
@@ -196,7 +196,7 @@ export function buildReport({ project, cards, results }) {
       '',
       '## On device (local)',
       '',
-      'Maestro flows run on a phone, not in CI. Status and date come from the last local run recorded in the card.',
+      'Maestro flows run on a phone or in the weekly emulator job, not on every commit. Status and date come from the last run recorded in the card.',
       '',
       ...table(device, 'Last run', (r) => r.last_run || 'never'),
     );
