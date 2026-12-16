@@ -1,0 +1,189 @@
+name: mobile-device
+
+# Runs a project's Maestro flows on an Android emulator. Meant for a weekly
+# schedule: building the app and starting the emulator take 15–25 minutes.
+# Only flows that need no account and write nothing belong here.
+
+on:
+  workflow_call:
+    inputs:
+      project:
+        description: "Project key, e.g. mulakat-kocu"
+        required: true
+        type: string
+      working-directory:
+        description: "Folder of the Expo app inside the project repository"
+        required: false
+        type: string
+        default: "."
+      flows:
+        description: "Maestro flows folder, relative to working-directory"
+        required: false
+        type: string
+        default: ".maestro"
+      app-env:
+        description: "EXPO_PUBLIC_* lines for the build (placeholders, never real secrets)"
+        required: false
+        type: string
+        default: ""
+      api-level:
+        description: "Android API level of the emulator"
+        required: false
+        type: number
+        default: 34
+      node-version:
+        required: false
+        type: string
+        default: "22"
+      hub-ref:
+        description: "test-hub ref for scripts"
+        required: false
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: target/${{ inputs.working-directory }}
+    steps:
+      - name: Check out the project
+        uses: actions/checkout@v4
+        with:
+          path: target
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Install
+        run: npm ci
+
+      # Only EXPO_PUBLIC_* names are accepted, so the input cannot change how tools run.
+      - name: App settings
+        env:
+          APP_ENV: ${{ inputs.app-env }}
+        run: |
+          printf '%s\n' "$APP_ENV" | while IFS= read -r line; do
+            [ -z "$line" ] && continue
+            if ! printf '%s' "$line" | grep -Eq '^EXPO_PUBLIC_[A-Z0-9_]+=[^[:space:]]*$'; then
+              echo "::error::app-env accepts only EXPO_PUBLIC_NAME=value lines"; exit 1
+            fi
+            printf '%s\n' "$line" >> "$GITHUB_ENV"
+          done
+
+      # Release build: the JavaScript is bundled into the APK, so no Metro server is needed.
+      # Expo signs it with the debug key; it never leaves this run.
+      - name: Build the Android app
+        run: |
+          npx expo prebuild --platform android --no-install
+          cd android
+          ./gradlew assembleRelease -PreactNativeArchitectures=x86_64 --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "$RUNNER_TEMP/app.apk"
+
+      - name: Install Maestro
+        working-directory: .
+        run: |
+          curl -fsSL "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Enable KVM
+        working-directory: .
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Run the flows on an emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          FLOWS: ${{ inputs.flows }}
+        with:
+          api-level: ${{ inputs.api-level }}
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          working-directory: target/${{ inputs.working-directory }}
+          script: |
+            adb install -r "$RUNNER_TEMP/app.apk"
+            mkdir -p "$RUNNER_TEMP/results" "$RUNNER_TEMP/maestro-debug"
+            maestro test "$FLOWS" --format junit --output "$RUNNER_TEMP/results/maestro.xml" --debug-output "$RUNNER_TEMP/maestro-debug" || { adb exec-out screencap -p > "$RUNNER_TEMP/maestro-debug/last-screen.png"; adb logcat -d -s ReactNativeJS:V AndroidRuntime:E ReactNative:V > "$RUNNER_TEMP/maestro-debug/app-log.txt"; cp -r "$HOME/.maestro/tests" "$RUNNER_TEMP/maestro-debug/" 2>/dev/null; exit 1; }
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-hub-device-${{ inputs.project }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/results
+            ${{ runner.temp }}/maestro-debug
+          if-no-files-found: ignore
+          retention-days: 14
+
+  # Same issue rules as the commit runs. The run-crash issue is left to those
+  # runs; GitHub e-mails the owner when a scheduled run fails.
+  sync-issues:
+    needs: test
+    if: ${{ always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (needs.test.result == 'success' || needs.test.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Check out test-hub
+        uses: actions/checkout@v4
+        with:
+          repository: ferhanburak/test-hub
+          ref: ${{ inputs.hub-ref }}
+          path: hub
+          persist-credentials: false
+
+      # Only the test cards are checked out; project code is never installed or run here.
+      - name: Check out project test cards
+        uses: actions/checkout@v4
+        with:
+          path: target
+          sparse-checkout: tests/catalog
+          persist-credentials: false
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Download results
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: test-hub-device-${{ inputs.project }}-${{ github.run_attempt }}
+          path: results
+
+      - name: Sync GitHub Issues
+        working-directory: hub
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          HUB_PROJECT: ${{ inputs.project }}
+        run: |
+          if [ -d "catalog/$HUB_PROJECT" ]; then CATALOG="catalog/$HUB_PROJECT"; else CATALOG="../target/tests/catalog"; fi
+          node scripts/issues.mjs --project "$HUB_PROJECT" --catalog "$CATALOG" --results none \
+            --unit ../results/results/maestro.xml

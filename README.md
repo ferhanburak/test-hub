@@ -76,6 +76,16 @@ Proje reposunda açılan her pull request'e test-hub tek bir yorum yazar ve her 
 - Projede henüz düzeltilmemiş bulgular spec dosyasındaki `KNOWN` listesinde durur. Testi kaldırmazlar, raporda `a11y-known` notu olarak görünürler. Bulgu düzeltilince listeden çıkarılır.
 - Daha hafif bulgular yalnızca `a11y-minor` notu olarak yazılır.
 
+## Emülatörde Maestro (`mobile-device`)
+
+`mobile-device.yml`, bir Expo projesinin `.maestro/` akışlarını GitHub'ın Linux makinesinde bir Android emülatöründe çalıştırır. Projede `templates/mobile-device-project.yml` şablonuyla `test-hub-device.yml` adıyla bağlanır; her pazartesi ve elle başlatılabilir.
+
+- Uygulama release olarak derlenir; JavaScript APK'nın içindedir, Metro gerekmez. Derleme yaklaşık 11 dakika, akışlar birkaç dakika sürer.
+- Uygulama ayarı olarak yalnızca `EXPO_PUBLIC_*` satırları kabul edilir. Bunlar gerçek değer değil, uygulamanın açılması için yer tutuculardır; bu işteki akışlar hesap açmaz ve arka uca yazmaz.
+- Akış adı kart kimliğiyle başlar (`name: MLK-MOB-018 ...`). Kartın ortamı `env: e2e-emulator` olur; her commit'te çalışmadığı için raporda ayrı listelenir.
+- Sonuçlar ana dalda issue'lara işlenir. Akış kalırsa artifact'ta son ekran görüntüsü ve uygulama kaydı bulunur.
+- İlk proje: Mülakat koçu (misafir modu).
+
 ## Bildirim
 
 Kritik ya da yüksek öncelikli bir test kaldığında açılan Issue repo sahibine atanır. Orta ve düşük öncelikler ve kararsız testler atanmadan açılır. Repo sahibi atanamıyorsa (örneğin bir organizasyon) Issue atamasız açılır.

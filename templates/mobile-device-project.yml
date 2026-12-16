@@ -1,0 +1,25 @@
+# Copy to .github/workflows/test-hub-device.yml in an Expo project.
+# Runs the Maestro flows in .maestro/ on an Android emulator every Monday.
+# Only flows that need no account and write nothing belong in this job.
+name: test-hub-device
+
+on:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  device:
+    permissions:
+      contents: read
+      issues: write
+    uses: ferhanburak/test-hub/.github/workflows/mobile-device.yml@main
+    with:
+      project: my-project
+      # Placeholders so the app starts; flows in this job must not need the backend.
+      app-env: |
+        EXPO_PUBLIC_SUPABASE_URL=http://127.0.0.1:54321
+        EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=ci-placeholder
