@@ -75,6 +75,8 @@ Proje reposunda açılan her pull request'e test-hub tek bir yorum yazar ve her 
 - Yeni bir ciddi (serious) ya da kritik (critical) bulgu testi kaldırır.
 - Projede henüz düzeltilmemiş bulgular spec dosyasındaki `KNOWN` listesinde durur. Testi kaldırmazlar, raporda `a11y-known` notu olarak görünürler. Bulgu düzeltilince listeden çıkarılır.
 - Daha hafif bulgular yalnızca `a11y-minor` notu olarak yazılır.
+- Tarama, sayfada `aria-busy="true"` kalmayınca ve açılış animasyonları bitince yapılır; yarı saydam bir kart yanlış karşıtlık bulgusu vermez.
+- 18 Aralık 2026 itibarıyla iki projenin `KNOWN` listesi boş.
 
 ## Emülatörde Maestro (`mobile-device`)
 
