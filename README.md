@@ -76,7 +76,8 @@ Proje reposunda açılan her pull request'e test-hub tek bir yorum yazar ve her 
 - Projede henüz düzeltilmemiş bulgular spec dosyasındaki `KNOWN` listesinde durur. Testi kaldırmazlar, raporda `a11y-known` notu olarak görünürler. Bulgu düzeltilince listeden çıkarılır.
 - Daha hafif bulgular yalnızca `a11y-minor` notu olarak yazılır.
 - Tarama, sayfada `aria-busy="true"` kalmayınca ve açılış animasyonları bitince yapılır; yarı saydam bir kart yanlış karşıtlık bulgusu vermez.
-- 18 Aralık 2026 itibarıyla iki projenin `KNOWN` listesi boş.
+- SoundApp'te `tests/soundapp/local/a11y-themes.spec.mjs` yazı karşıtlığını her renk temasında ölçer. Temaları uygulamanın CSS'inden okur, yani yeni tema kendiliğinden kapsanır. axe, renk geçişli zemindeki yazıyı ölçemediği için test geçişleri düz renge çevirir; fotoğraf ya da başka bir geçiş üzerindeki yazılar yine ölçülmez.
+- 21 Aralık 2026 itibarıyla `KNOWN` listesi yalnızca bu tema testinde dolu.
 
 ## Emülatörde Maestro (`mobile-device`)
 
