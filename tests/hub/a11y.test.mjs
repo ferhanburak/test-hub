@@ -30,6 +30,17 @@ describe('sortFindings', () => {
     expect(sorted.blocking).toEqual([]);
   });
 
+  test('matches a known element by its HTML', () => {
+    const nodes = [
+      { target: ['button'], html: '<button class="btn btn-primary">' },
+      { target: ['.note'], html: '<p class="note">' },
+      { target: ['.no-html'] },
+    ];
+    const sorted = sortFindings([{ id: 'color-contrast', impact: 'serious', nodes }], [{ rule: 'color-contrast', html: 'btn-primary' }]);
+    expect(sorted.known).toEqual(['color-contrast (serious): button']);
+    expect(sorted.blocking).toEqual(['color-contrast (serious): .note', 'color-contrast (serious): .no-html']);
+  });
+
   test('is empty for a clean page', () => {
     expect(sortFindings([])).toEqual({ blocking: [], known: [], minor: [] });
   });
