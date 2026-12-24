@@ -70,7 +70,7 @@ Proje reposunda açılan her pull request'e test-hub tek bir yorum yazar ve her 
 
 ## Erişilebilirlik (axe)
 
-Çeltikci (`CLT-WEB-028`) ve SoundApp (`SND-WEB-041`) yerel testleri her sayfayı `@axe-core/playwright` ile WCAG 2.1 A/AA kurallarına göre tarar. Ortak yardımcı `tests/a11y.mjs`, sınıflandırma `scripts/lib/a11y.mjs` içindedir.
+Çeltikci (`CLT-WEB-028`, Türkçe ve İngilizce) ve SoundApp (`SND-WEB-041`) yerel testleri her sayfayı `@axe-core/playwright` ile WCAG 2.1 A/AA kurallarına göre tarar. Ortak yardımcı `tests/a11y.mjs`, sınıflandırma `scripts/lib/a11y.mjs` içindedir.
 
 - Yeni bir ciddi (serious) ya da kritik (critical) bulgu testi kaldırır.
 - Projede henüz düzeltilmemiş bulgular spec dosyasındaki `KNOWN` listesinde durur. Testi kaldırmazlar, raporda `a11y-known` notu olarak görünürler. Bulgu düzeltilince listeden çıkarılır.
