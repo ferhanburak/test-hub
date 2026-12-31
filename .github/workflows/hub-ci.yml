@@ -1,0 +1,84 @@
+name: hub-ci
+
+# test-hub's own checks. The shared workflows and scripts run in every project
+# from main, so nothing should land here untested. ui-pages.yml calls this too:
+# the panel is only published when its tests pass.
+on:
+  pull_request:
+  push:
+    branches: [main]
+    # ui-pages.yml already runs these checks for panel changes.
+    paths-ignore: ['ui/**', 'live-sites.json', '.github/workflows/ui-pages.yml']
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hub-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - run: npm ci
+
+      - name: Unit tests
+        run: npx vitest run tests/hub
+
+  workflows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Shared workflows and the templates that projects copy.
+      - name: Check workflow files
+        run: |
+          mkdir -p "$RUNNER_TEMP/check/.github/workflows"
+          cp .github/workflows/*.yml templates/*.yml "$RUNNER_TEMP/check/.github/workflows/"
+          docker run --rm -v "$RUNNER_TEMP/check:/repo" -w /repo rhysd/actionlint:1.7.7 -color -shellcheck= .github/workflows/*.yml
+
+  panel:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            ui/package-lock.json
+
+      - run: npm ci && npm --prefix ui ci
+
+      - run: npx playwright install --with-deps --only-shell chromium
+
+      - name: Panel tests
+        run: npx playwright test -c playwright.panel.config.mjs
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ failure() }}
+        with:
+          name: panel-traces
+          path: test-results/panel
+          retention-days: 7

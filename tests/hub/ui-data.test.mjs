@@ -1,9 +1,14 @@
 import { describe, expect, test } from 'vitest';
+import { createHash } from 'node:crypto';
 import {
   addNote,
+  attentionList,
   createClient,
   flakyHistory,
   listRepos,
+  liveWatchProblem,
+  loadDetails,
+  loadLive,
   loadProject,
   parseCard,
   projectFromRepo,
@@ -54,18 +59,20 @@ describe('summarize', () => {
 
   test('uses the latest non-PR run and counts device cards', () => {
     const summary = summarize({
-      project: {},
-      cards: [card('TRK-MOB-038', { env: 'e2e-device' }), card('TRK-MOB-001', { env: 'unit' })],
+      project: { defaultBranch: 'main' },
+      cards: [card('TRK-MOB-038', { env: 'e2e-device' }), card('TRK-MOB-039', { env: 'e2e-emulator' }), card('TRK-MOB-001', { env: 'unit' })],
       issues: [],
       runs: [
+        { id: 4, event: 'workflow_dispatch', head_branch: 'try-something', conclusion: 'failure' },
         { id: 3, event: 'pull_request', conclusion: 'failure' },
-        { id: 2, event: 'push', conclusion: 'success' },
+        { id: 2, event: 'push', head_branch: 'main', conclusion: 'success' },
       ],
     });
 
     expect(summary.lastRun.id).toBe(2);
     expect(summary.recentRuns.map((run) => run.id)).toEqual([2]);
-    expect(summary.deviceCards).toBe(1);
+    expect(summary.deviceCards).toBe(2);
+    expect(summary.rows.map((row) => [row.device, row.emulator])).toEqual([[false, false], [true, false], [true, true]]);
     expect(summary.health).toBe('passing');
   });
 
@@ -74,6 +81,41 @@ describe('summarize', () => {
     expect(summarize({ ...base, issues: [issue('CLT-WEB-001')], runs: [] }).health).toBe('warning');
     expect(summarize({ ...base, issues: [], runs: [{ event: 'push', conclusion: 'failure' }] }).health).toBe('failing');
     expect(summarize({ ...base, issues: [], runs: [] }).health).toBe('unknown');
+  });
+
+  test('judges by the last finished run while a new one is going or was cancelled', () => {
+    const summary = summarize({
+      project: {},
+      cards: [card('CLT-WEB-001')],
+      issues: [],
+      runs: [
+        { id: 3, event: 'push', status: 'in_progress', conclusion: null },
+        { id: 2, event: 'push', status: 'completed', conclusion: 'cancelled' },
+        { id: 1, event: 'push', status: 'completed', conclusion: 'success' },
+      ],
+    });
+    expect([summary.running, summary.lastRun.id, summary.lastFinished.id, summary.health]).toEqual([true, 3, 1, 'passing']);
+  });
+
+  test('a run crash issue means broken, and is not a test without a card', () => {
+    const summary = summarize({ project: {}, cards: [], issues: [{ number: 6, body: '<!-- test-hub:run-crash -->' }], runs: [{ event: 'push', conclusion: 'success' }] });
+    expect(summary.health).toBe('failing');
+    expect(summary.crashIssue.number).toBe(6);
+    expect(summary.orphanIssues).toEqual([]);
+  });
+
+  test('cards that only run in CI count as passed once CI passed', () => {
+    const cards = [card('MLK-MOB-002', { env: 'ci-supabase', status: 'skipped' }), card('MLK-MOB-003', { env: 'local', status: 'skipped' })];
+    const statuses = (conclusion, issues = []) =>
+      summarize({ project: {}, cards, issues, runs: [{ event: 'push', conclusion }] }).rows.map((row) => row.status);
+    expect(statuses('success')).toEqual(['passed', 'skipped']);
+    expect(statuses('failure')).toEqual(['skipped', 'skipped']);
+    expect(statuses('success', [issue('MLK-MOB-002')])).toEqual(['failed', 'skipped']);
+  });
+
+  test('is never healthy while the token cannot read everything', () => {
+    const base = { project: {}, cards: [card('CLT-WEB-001')], issues: [], runs: [{ event: 'push', conclusion: 'success' }] };
+    expect(summarize({ ...base, denied: ['Issues'] }).health).toBe('partial');
   });
 });
 
@@ -149,15 +191,12 @@ describe('loadProject', () => {
   };
   const routes = {
     'https://api.github.com/repos/o/demo': { default_branch: 'main', private: false, html_url: 'https://github.com/o/demo' },
-    'https://api.github.com/repos/o/demo/actions/workflows/test-hub.yml/runs?per_page=50': {
+    'https://api.github.com/repos/o/demo/actions/workflows/test-hub.yml/runs?branch=main&per_page=50': {
       workflow_runs: [{ id: 9, event: 'push', conclusion: 'success' }],
     },
     'https://api.github.com/repos/o/demo/issues?state=open&labels=test-hub&per_page=100': [
       issue('MLK-MOB-002'),
       { number: 5, pull_request: {}, body: '' },
-    ],
-    'https://api.github.com/repos/o/demo/issues?state=all&labels=test-hub,flaky&per_page=100': [
-      { ...issue('MLK-MOB-001'), state: 'closed', created_at: '2026-12-01T00:00:00Z' },
     ],
     'https://api.github.com/repos/o/demo/contents/tests/catalog?ref=main': [
       { type: 'file', name: 'MLK-MOB-001.md', path: 'tests/catalog/MLK-MOB-001.md' },
@@ -178,9 +217,6 @@ describe('loadProject', () => {
     ]);
     expect(summary.openIssues).toBe(1);
     expect(summary.lastRun.id).toBe(9);
-    expect(summary.flakyTop).toEqual([
-      { id: 'MLK-MOB-001', times: 1, last: '2026-12-01T00:00:00Z', open: false, title: null },
-    ]);
     expect(fetchImpl.calls.every((call) => !call.init.headers.Authorization)).toBe(true);
   });
 
@@ -204,9 +240,140 @@ describe('loadProject', () => {
     expect(fileCall.init.headers.Authorization).toBe('Bearer t');
   });
 
+  test('asks nothing about a private project without a token', async () => {
+    const fetchImpl = fakeFetch(routes);
+    const summary = await loadProject(createClient({ fetchImpl }), { ...project, private: true });
+    expect(summary.needsToken).toBe(true);
+    expect(fetchImpl.calls).toEqual([]);
+  });
+
+  test('downloads a card once, and again only when its content changed', async () => {
+    const text = '---\nid: MLK-MOB-001\nstatus: passed\n---\nTürkçe metin\n';
+    const sha = createHash('sha1').update(`blob ${Buffer.byteLength(text)}\0${text}`).digest('hex');
+    const listing = 'https://api.github.com/repos/o/demo/contents/tests/catalog?ref=main';
+    const file = 'https://raw.githubusercontent.com/o/demo/main/tests/catalog/MLK-MOB-001.md';
+    const entry = { type: 'file', name: 'MLK-MOB-001.md', path: 'tests/catalog/MLK-MOB-001.md', sha };
+    const cardCache = new Map();
+    const downloads = async (served, entries = [entry]) => {
+      const fetchImpl = fakeFetch({ ...routes, [listing]: entries, [file]: served });
+      const summary = await loadProject(createClient({ fetchImpl }), project, { cardCache });
+      return [fetchImpl.calls.filter((call) => call.url === file).length, summary.rows[0]?.status];
+    };
+
+    expect(await downloads(text)).toEqual([1, 'passed']);
+    expect(await downloads(text)).toEqual([0, 'passed']);
+    // A changed card that is still served in its old version is shown but not kept.
+    const changed = [{ ...entry, sha: 'f'.repeat(40) }];
+    expect(await downloads(text, changed)).toEqual([1, 'passed']);
+    expect(await downloads(text, changed)).toEqual([1, 'passed']);
+    expect([...cardCache.keys()]).toEqual([sha]);
+  });
+
+  test('names a missing permission instead of failing the whole project', async () => {
+    const fetchImpl = async (url, init) => (url.includes('/issues?') ? { ok: false, status: 403 } : fakeFetch(routes)(url, init));
+    const summary = await loadProject(createClient({ token: 't', fetchImpl }), project);
+    expect(summary.denied).toEqual(['Issues']);
+    expect(summary.lastRun.id).toBe(9);
+  });
+
   test('skips projects that are not connected yet', async () => {
     const summary = await loadProject(createClient({ fetchImpl: fakeFetch({}) }), { key: 'x', connected: false });
     expect(summary.notConnected).toBe(true);
+  });
+});
+
+describe('createClient', () => {
+  const answer = (status, headers = {}) => ({ ok: status < 400, status, headers: new Headers(headers), json: async () => ({ fine: true }) });
+  const clientWith = (...answers) => {
+    let calls = 0;
+    const fetchImpl = async () => {
+      const next = answers[Math.min(calls, answers.length - 1)];
+      calls += 1;
+      if (next instanceof Error) throw next;
+      return next;
+    };
+    return { client: createClient({ token: 't', fetchImpl, retryDelay: 0 }), count: () => calls };
+  };
+
+  test('tries again once after a lost connection or a server error', async () => {
+    for (const first of [new TypeError('Failed to fetch'), answer(502)]) {
+      const { client, count } = clientWith(first, answer(200));
+      expect(await client.json('/x')).toEqual({ fine: true });
+      expect(count()).toBe(2);
+    }
+    const down = clientWith(new TypeError('Failed to fetch'));
+    await expect(down.client.json('/x')).rejects.toMatchObject({ kind: 'network' });
+    expect(down.count()).toBe(2);
+  });
+
+  test('never repeats a write', async () => {
+    const { client, count } = clientWith(new TypeError('Failed to fetch'), answer(200));
+    await expect(client.post('/x', {})).rejects.toMatchObject({ kind: 'network' });
+    expect(count()).toBe(1);
+  });
+
+  test('tells the token, the limit and a missing permission apart', async () => {
+    const kind = (response) => clientWith(response).client.json('/x').then(() => null, (error) => [error.kind, error.resetAt]);
+    expect(await kind(answer(401))).toEqual(['auth', null]);
+    expect(await kind(answer(403))).toEqual(['denied', null]);
+    expect(await kind(answer(403, { 'x-ratelimit-remaining': '0', 'x-ratelimit-reset': '1800000000' }))).toEqual(['limit', 1_800_000_000_000]);
+    expect((await kind(answer(429, { 'retry-after': '60' })))[0]).toBe('limit');
+  });
+
+  test('keeps the number of requests at once small', async () => {
+    let active = 0;
+    let most = 0;
+    const fetchImpl = async () => {
+      active += 1;
+      most = Math.max(most, active);
+      await new Promise((resolve) => setTimeout(resolve, 1));
+      active -= 1;
+      return answer(200);
+    };
+    const client = createClient({ fetchImpl });
+    await Promise.all(Array.from({ length: 60 }, () => client.json('/x')));
+    expect(most).toBe(12);
+  });
+});
+
+describe('live sites', () => {
+  const now = Date.parse('2026-12-31T12:00:00Z');
+  const hub = 'https://api.github.com/repos/ferhanburak/test-hub';
+  const checked = (created_at, conclusion = 'success') => ({ workflow_runs: [{ status: 'in_progress', conclusion: null }, { conclusion, created_at }] });
+
+  test('joins the site list with the open live-down issues', async () => {
+    const fetchImpl = fakeFetch({
+      [`${hub}/issues?state=open&labels=live-down&per_page=50`]: [{ body: '<!-- test-hub:live:tracksnap-web -->', html_url: 'https://github.com/i/3', created_at: 'then' }],
+      [`${hub}/actions/workflows/live-watch.yml/runs?per_page=5`]: checked('2026-12-31T11:00:00Z'),
+    });
+    const live = await loadLive(createClient({ fetchImpl }), [{ site: 'celtikci', url: 'a' }, { site: 'tracksnap-web', url: 'b' }]);
+    expect(live.sites.map((item) => Boolean(item.down))).toEqual([false, true]);
+    expect(live.lastCheck.created_at).toBe('2026-12-31T11:00:00Z');
+    expect(liveWatchProblem(live, now)).toBeNull();
+  });
+
+  test('notices when the check stopped or never ran', () => {
+    const lastCheck = { conclusion: 'success', created_at: '2026-12-30T10:00:00Z' };
+    expect(liveWatchProblem({ lastCheck }, now)).toContain('bir gündür');
+    expect(liveWatchProblem({ lastCheck: { ...lastCheck, conclusion: 'failure' } }, now)).toContain('tamamlanamadı');
+    expect(liveWatchProblem({ lastCheck: null }, now)).toContain('hiç koşmamış');
+  });
+
+  test('attention lists what is broken first and stays empty when all is well', () => {
+    const projects = [{ key: 'a', name: 'A', site: 'a-site' }, { key: 'b', name: 'B' }];
+    const fine = summarize({ project: {}, cards: [card('CLT-WEB-001')], issues: [], runs: [{ event: 'push', conclusion: 'success' }] });
+    const lastCheck = { conclusion: 'success', created_at: '2026-12-31T11:00:00Z' };
+    const live = (down) => ({ sites: [{ site: 'a-site', down }], lastCheck });
+    expect(attentionList({ projects, entries: { a: { data: fine }, b: { data: { needsToken: true } } }, live: live(null), now })).toEqual([]);
+
+    const flaky = summarize({ project: {}, cards: [card('CLT-WEB-001')], issues: [issue('CLT-WEB-001', ['flaky'])], runs: [] });
+    const broken = summarize({ project: {}, cards: [], issues: [], runs: [{ event: 'push', conclusion: 'failure', html_url: 'run' }] });
+    const items = attentionList({ projects, entries: { a: { data: flaky }, b: { data: broken } }, live: live({ html_url: 'down' }), now });
+    expect(items.map((item) => [item.tone, item.name, item.href])).toEqual([
+      ['bad', 'A', 'down'],
+      ['bad', 'B', 'run'],
+      ['warn', 'A', '#/p/a'],
+    ]);
   });
 });
 
@@ -214,52 +381,66 @@ describe('releaseReadiness', () => {
   const now = new Date('2026-11-28T12:00:00');
   const row = (id, extra = {}) => ({ id, priority: 'normal', status: 'passed', device: false, ...extra });
   const ok = { event: 'push', status: 'completed', conclusion: 'success' };
+  const releaseOf = (run, rows, extra = {}) => releaseReadiness({ lastRun: run, lastFinished: run, rows, ...extra }, now);
 
   test('is ready when the last run passed and nothing fails', () => {
-    const result = releaseReadiness(
-      { lastRun: ok, rows: [row('A', { priority: 'critical' }), row('B', { device: true, last_run: '2026-11-27' })] },
-      now,
-    );
+    const result = releaseOf(ok, [row('A', { priority: 'critical' }), row('B', { device: true, last_run: '2026-11-27' })]);
     expect(result.verdict).toBe('ready');
     expect(result.blockers).toEqual([]);
     expect(result.passes).toContain('Cihaz testleri 1 gün önce koştu.');
   });
 
   test('blocks on a failed critical test or a failed last run', () => {
-    const failedCritical = releaseReadiness({ lastRun: ok, rows: [row('A', { priority: 'critical', status: 'failed' })] }, now);
+    const failedCritical = releaseOf(ok, [row('A', { priority: 'critical', status: 'failed' })]);
     expect(failedCritical.verdict).toBe('blocked');
     expect(failedCritical.blockers).toEqual(['Kalan kritik test: A.']);
 
-    const failedRun = releaseReadiness({ lastRun: { ...ok, conclusion: 'failure' }, rows: [] }, now);
-    expect(failedRun.blockers).toEqual(['Son ana dal koşusu başarısız (failure).']);
-    expect(releaseReadiness({ lastRun: null, rows: [] }, now).verdict).toBe('blocked');
+    expect(releaseOf({ ...ok, conclusion: 'failure' }, []).blockers).toEqual(['Son ana dal koşusu: başarısız.']);
+    expect(releaseOf(null, []).verdict).toBe('blocked');
+    expect(releaseOf(ok, [], { crashIssue: { number: 6 } }).blockers).toEqual(['Test koşusu çöktü (#6).']);
+  });
+
+  test('warns while a newer run is going or a permission is missing', () => {
+    const going = releaseOf(ok, [], { lastRun: { event: 'push', status: 'in_progress', conclusion: null } });
+    expect(going.warnings).toEqual(['Yeni bir koşu sürüyor; bitince sonuç değişebilir.']);
+    const hidden = releaseOf(null, [row('A', { priority: 'critical' })], { denied: ['Actions', 'Issues'] });
+    expect(hidden).toEqual({ verdict: 'warnings', blockers: [], warnings: ["Token'da eksik okuma izni: Actions, Issues. Sonuç eksik olabilir."], passes: [] });
+  });
+
+  test('judges emulator tests by the weekly run, not by the card', () => {
+    const rows = [row('E', { device: true, emulator: true })];
+    const weekly = (created_at, conclusion = 'success') => releaseOf(ok, rows, { emulatorRun: { created_at, conclusion } });
+    expect(weekly('2026-11-25T09:00:00Z').passes).toContain('Emülatör testleri 3 gün önce geçti.');
+    expect(weekly('2026-11-10T09:00:00Z').warnings).toEqual(['Emülatör testleri en son 18 gün önce koştu.']);
+    expect(weekly('2026-11-25T09:00:00Z', 'failure').warnings).toEqual(['Son emülatör koşusu başarısız.']);
+    expect(releaseOf(ok, rows).warnings).toEqual(['Emülatör testleri hiç koşmadı.']);
+  });
+
+  test('shortens long lists of tests', () => {
+    const rows = Array.from({ length: 7 }, (_, index) => row(`T${index + 1}`, { status: 'failed' }));
+    expect(releaseOf(ok, rows).warnings).toEqual(['Kalan diğer test: T1, T2, T3, T4 ve 3 test daha.']);
   });
 
   test('warns on other failures, flaky, unwritten critical and stale device runs', () => {
-    const result = releaseReadiness(
-      {
-        lastRun: ok,
-        rows: [
-          row('A', { status: 'failed' }),
-          row('B', { status: 'flaky' }),
-          row('C', { priority: 'critical', status: 'not-written' }),
-          row('D', { device: true, last_run: '2026-11-01' }),
-        ],
-      },
-      now,
-    );
+    const result = releaseOf(ok, [
+      row('A', { status: 'failed' }),
+      row('B', { status: 'flaky' }),
+      row('C', { priority: 'critical', status: 'not-written' }),
+      row('D', { device: true, last_run: '2026-11-01' }),
+      row('E', { priority: 'critical', status: 'skipped' }),
+    ]);
     expect(result.verdict).toBe('warnings');
     expect(result.warnings).toEqual([
       'Yazılmamış kritik test: C.',
+      'Atlanan kritik test: E.',
       'Kalan diğer test: A.',
       'Kararsız test: B.',
       'Cihaz testleri 27 gün önce koştu; release öncesi telefonda yeniden koştur.',
     ]);
   });
 
-  test('warns when a device card never ran', () => {
-    const result = releaseReadiness({ lastRun: ok, rows: [row('D', { device: true })] }, now);
-    expect(result.warnings).toEqual(['Cihazda hiç koşmamış test: D.']);
+  test('warns when a device card has no run date', () => {
+    expect(releaseOf(ok, [row('D', { device: true })]).warnings).toEqual(['Cihaz koşusunun tarihi kayıtlı değil: D.']);
   });
 });
 
@@ -332,10 +513,19 @@ describe('analysis from the panel', () => {
     expect(() => projectFromRepo('not a repo')).toThrow('Invalid repository');
   });
 
-  test('loadProject reports analysis documents and the analyze workflow', async () => {
+  test('loadDetails reports documents, flaky history and workflows', async () => {
     const routes = {
-      'https://api.github.com/repos/o/r': { default_branch: 'main', private: false, html_url: 'https://github.com/o/r' },
-      'https://api.github.com/repos/o/r/actions/workflows/test-hub-analyze.yml/runs?per_page=5': {
+      'https://api.github.com/repos/o/r/actions/workflows?per_page=100': {
+        workflows: [
+          { path: '.github/workflows/test-hub-analyze.yml', state: 'active' },
+          { path: '.github/workflows/test-hub-device.yml', state: 'disabled_inactivity' },
+          { path: '.github/workflows/quality.yml', state: 'disabled_manually' },
+        ],
+      },
+      'https://api.github.com/repos/o/r/issues?state=all&labels=test-hub,flaky&per_page=100': [
+        { ...issue('MLK-MOB-001'), state: 'closed', created_at: '2026-12-01T00:00:00Z' },
+      ],
+      'https://api.github.com/repos/o/r/actions/workflows/test-hub-analyze.yml/runs?per_page=1': {
         workflow_runs: [{ id: 4, status: 'completed', conclusion: 'success' }],
       },
       'https://api.github.com/repos/o/r/contents/docs/analysis?ref=main': [
@@ -346,8 +536,13 @@ describe('analysis from the panel', () => {
     };
     const fetchImpl = async (url) =>
       routes[url] === undefined ? { ok: false, status: 404 } : { ok: true, status: 200, json: async () => routes[url] };
-    const data = await loadProject(createClient({ fetchImpl }), { key: 'r', repo: 'o/r', catalog: { repo: 'o/r', path: 'tests/catalog' } });
+    const data = await loadDetails(createClient({ fetchImpl }), {
+      project: { repo: 'o/r', defaultBranch: 'main', url: 'https://github.com/o/r' },
+      rows: [{ id: 'MLK-MOB-001', title: 'Giriş' }],
+    });
 
+    expect(data.disabledWorkflows).toEqual(['test-hub-device.yml']);
+    expect(data.flakyTop).toEqual([{ id: 'MLK-MOB-001', times: 1, last: '2026-12-01T00:00:00Z', open: false, title: 'Giriş' }]);
     expect(data.analysis.enabled).toBe(true);
     expect(data.analysis.lastRun.id).toBe(4);
     expect(data.analysis.docs).toEqual([
