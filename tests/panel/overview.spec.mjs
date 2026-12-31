@@ -1,11 +1,15 @@
 import { expect, test } from '@playwright/test';
 import { expectAccessible } from '../a11y.mjs';
-import { failure, healthy, hoursAgo, issue, repoOf, run, serveGitHub, signIn, TOKEN } from './github.mjs';
+import { card, failure, healthy, hoursAgo, issue, repoOf, run, serveGitHub, signIn, TOKEN } from './github.mjs';
 
 const cardOf = (page, name) => page.getByRole('article').filter({ has: page.getByRole('heading', { name }) });
 
 test('shows public projects without a token and says what is hidden', async ({ page, context }, testInfo) => {
-  const calls = await serveGitHub(context, healthy());
+  const world = healthy();
+  const mulakat = world.repos[repoOf('mulakat-kocu')];
+  mulakat.cards.push(card('MLK-MOB-018', { env: 'e2e-emulator' }));
+  mulakat.deviceRuns = [run('success', { event: 'schedule' })];
+  const calls = await serveGitHub(context, world);
   await page.goto('/');
 
   await expect(cardOf(page, 'Çeltikci hukuk sitesi')).toContainText('Sağlam');
@@ -15,7 +19,7 @@ test('shows public projects without a token and says what is hidden', async ({ p
   await expect(page.getByText('SoundApp ve TrackSnap private.')).toBeVisible();
   await expect(page.getByText('Her şey yolunda: 3 projenin testleri geçiyor, 4 canlı site yayında.')).toBeVisible();
   // The hourly limit without a token is 60, so a refresh has to stay cheap.
-  expect(calls.filter((call) => call.url.startsWith('https://api.github.com')).length).toBeLessThanOrEqual(14);
+  expect(calls.filter((call) => call.url.startsWith('https://api.github.com')).length).toBe(15);
   expect(calls.every((call) => call.auth === null)).toBe(true);
   await expectAccessible(page, testInfo);
 });
@@ -101,6 +105,10 @@ test('says when the GitHub limit opens again', async ({ page, context }) => {
 
   const time = reset.toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Istanbul' });
   await expect(cardOf(page, 'Optik sınav koçu')).toContainText(`GitHub istek sınırı doldu. Saat ${time} gibi yeniden açılır.`);
+  await expect(page.getByText('Token eklersen')).toBeVisible();
+  // Nothing was read, so nothing may claim to be fresh.
+  await expect(page.getByRole('button', { name: 'Yenile' })).toBeEnabled();
+  await expect(page.getByText('Güncellendi')).toHaveCount(0);
 });
 
 test('one broken project does not affect the others', async ({ page, context }) => {

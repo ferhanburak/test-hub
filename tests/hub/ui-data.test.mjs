@@ -17,9 +17,33 @@ import {
   startAnalysis,
   summarize,
 } from '../../ui/src/lib/data.js';
+import { ago, searchable } from '../../ui/src/lib/format.js';
 
 const card = (id, extra = {}) => ({ id, title: `T ${id}`, priority: 'normal', status: 'passed', ...extra });
 const issue = (id, labels = []) => ({ number: 1, body: `<!-- test-hub:${id} -->\n## ${id}`, labels: labels.map((name) => ({ name })) });
+
+describe('format', () => {
+  test('counts whole units that have passed', () => {
+    const now = Date.parse('2026-12-31T12:00:00Z');
+    const before = (minutes) => ago(new Date(now - minutes * 60_000).toISOString(), now);
+    expect([0.9, 1.9, 59.9, 60, 47 * 60, 64 * 60, 40 * 24 * 60, 400 * 24 * 60].map(before)).toEqual([
+      'az önce',
+      '1 dakika önce',
+      '59 dakika önce',
+      '1 saat önce',
+      '1 gün önce',
+      '2 gün önce',
+      '1 ay önce',
+      '1 yıl önce',
+    ]);
+    expect(ago(null)).toBe('—');
+  });
+
+  test('search ignores Turkish letters and case', () => {
+    expect(searchable('ÇIKIŞ İşlemi ığdır')).toBe('cikis islemi igdir');
+    expect(searchable(undefined)).toBe('');
+  });
+});
 
 describe('parseCard', () => {
   test('reads frontmatter with CRLF', () => {

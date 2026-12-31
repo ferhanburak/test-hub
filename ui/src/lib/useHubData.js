@@ -4,7 +4,7 @@ import { checkToken, createClient, loadLive, loadProject } from './data.js';
 import { openCardCache, readSnapshot, writeSnapshot } from './storage.js';
 
 const MINUTE = 60_000;
-// Without a token GitHub allows 60 requests an hour and a refresh takes about 14.
+// Without a token GitHub allows 60 requests an hour and a refresh takes 15.
 const REFRESH_EVERY = { token: 5 * MINUTE, running: MINUTE, anonymous: 20 * MINUTE };
 
 // Loads every project and the live sites, keeps the last good answer when a

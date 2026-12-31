@@ -96,7 +96,10 @@ function Panel({ token, onToken }) {
     main.current?.focus({ preventScroll: true });
   }, [route, page, title]);
 
-  const times = Object.values(hub.entries).map((entry) => entry.loadedAt).filter(Boolean);
+  // Projects without data (private, not connected) say nothing about how fresh the page is.
+  const shownEntries = Object.values(hub.entries).filter((entry) => entry.data?.rows);
+  const times = shownEntries.map((entry) => entry.loadedAt);
+  const limited = !token && [...Object.values(hub.entries), hub.live].some((entry) => entry.error?.kind === 'limit');
   const updated = times.length ? `Güncellendi: ${ago(Math.min(...times))}` : '';
   return (
     <div className="app">
@@ -125,6 +128,11 @@ function Panel({ token, onToken }) {
         {hub.tokenError && page !== 'ayarlar' && (
           <p className="notice tone-bad" role="alert">
             {hub.tokenError.message} Private projeler bu yüzden görünmüyor. <a href="#/ayarlar">Yeni token ekle</a>
+          </p>
+        )}
+        {limited && page !== 'ayarlar' && (
+          <p className="notice tone-warn">
+            GitHub token'sız kullanımda saatte 60 istek tanır, bu sınır doldu. <a href="#/ayarlar">Token eklersen</a> 5.000'e çıkar.
           </p>
         )}
         {body}
