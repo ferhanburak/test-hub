@@ -53,8 +53,8 @@ test('SND-WEB-028 member pages send guests to login and back', async ({ guest })
     await test.step(path, async () => {
       await open(guest, path);
       const next = `next=${encodeURIComponent(path)}`;
-      await expect(guest.locator(`a[href="/login?${next}"]`).first()).toBeVisible();
-      await expect(guest.locator(`a[href="/register?${next}"]`).first()).toBeVisible();
+      await expect(guest.getByRole('main').locator(`a[href="/login?${next}"]`).first()).toBeVisible();
+      await expect(guest.getByRole('main').locator(`a[href="/register?${next}"]`).first()).toBeVisible();
     });
   }
 });
