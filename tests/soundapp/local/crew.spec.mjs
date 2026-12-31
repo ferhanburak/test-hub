@@ -78,7 +78,7 @@ test('SND-WEB-035 three phones play "Bu şarkı kimin?" and score in the league'
 
   for (const [who, page] of phones.entries()) {
     await page.goto('/ekip/OKUL22');
-    await page.getByRole('link', { name: 'Oyna' }).first().click();
+    await page.locator('section').filter({ hasText: 'Bu şarkı kimin?' }).getByRole('link', { name: 'Oyna' }).click();
     await expect(page).toHaveURL(/\/kimin$/);
     await expect(page.getByRole('heading', { name: 'Bu kimin?' })).toBeVisible();
     const { questions } = await readDoc(`whoseDaily/${day}_OKUL22_${members[who].uid}`);

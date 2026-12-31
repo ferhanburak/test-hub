@@ -54,8 +54,8 @@ test('SND-WEB-029 invited friend registers and both follow each other', async ({
   await expectNoOverflow(guest);
   await guest.getByRole('button', { name: 'Devam et' }).click();
   await expect(guest.getByRole('heading', { name: 'Hazırsın' })).toBeVisible();
-  await guest.getByRole('link', { name: 'Oyna' }).click();
-  await expect(guest.locator('#md-guess')).toBeEnabled();
+  await guest.getByRole('main').getByRole('link', { name: 'Oyna' }).click();
+  await expect(guest.getByRole('button', { name: '1 sn dinle' })).toBeVisible();
 
   const { uid } = await readDoc('usernames/isilcag');
   expect(await readDoc(`users/${uid}`)).toMatchObject({ username: 'isilcag', invitedBy: ada.uid });
@@ -250,8 +250,8 @@ test('SND-WEB-037 the admin sees invites and feedback', async ({ openPhone }) =>
 
   const member = await openPhone(ada);
   await member.goto('/quiz');
-  await member.getByRole('button', { name: 'Diğer sayfalar' }).click();
-  await member.getByRole('menuitem', { name: 'Geri bildirim' }).click();
+  await member.getByRole('button', { name: 'Menü' }).click();
+  await member.getByRole('dialog').getByRole('button', { name: 'Geri bildirim' }).click();
   const sheet = member.getByRole('dialog');
   await sheet.getByRole('button', { name: 'Bir şey bozuk' }).click();
   await sheet.locator('textarea').fill('3.4 bildirim gelmedi');

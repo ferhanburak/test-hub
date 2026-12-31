@@ -15,7 +15,7 @@ async function check(page, testInfo, path) {
 
 test('SND-WEB-041 guest pages pass the accessibility check', async ({ openPhone }, testInfo) => {
   const page = await openPhone();
-  for (const path of ['/', '/quiz', '/karaoke', '/manifest', '/sanatci', '/duello', '/yilin-sarkisi', '/login', '/register']) {
+  for (const path of ['/', '/bugun', '/oyna', '/quiz', '/karaoke', '/manifest', '/sanatci', '/duello', '/yilin-sarkisi', '/login', '/register']) {
     await check(page, testInfo, path);
   }
 });
@@ -23,7 +23,7 @@ test('SND-WEB-041 guest pages pass the accessibility check', async ({ openPhone 
 test('SND-WEB-041 member pages pass the accessibility check', async ({ openPhone }, testInfo) => {
   const ada = await createMember('ada');
   const page = await openPhone(ada);
-  for (const path of ['/feed', '/profile/ada', '/ozet']) {
+  for (const path of ['/bugun', '/feed', '/profile/ada', '/ozet']) {
     await check(page, testInfo, path);
   }
 });
