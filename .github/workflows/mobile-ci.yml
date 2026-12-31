@@ -93,13 +93,13 @@ jobs:
           fi
 
       - name: Check out project
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: target
           persist-credentials: false
 
       - name: Check out test-hub
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ferhanburak/test-hub
           ref: ${{ inputs.hub-ref }}
@@ -107,7 +107,7 @@ jobs:
           persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
           cache: npm
@@ -136,14 +136,14 @@ jobs:
 
       - name: Set up Java for Firebase emulators
         if: inputs.firebase-emulators && inputs.extra-test-script != ''
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: '21'
 
       - name: Cache Firebase emulators
         if: inputs.firebase-emulators && inputs.extra-test-script != ''
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/firebase/emulators
           key: firebase-emulators-${{ runner.os }}-${{ hashFiles('target/firebase*.json', 'target/package-lock.json') }}
@@ -197,7 +197,7 @@ jobs:
 
       - name: Upload test artifacts
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-hub-${{ inputs.project }}-${{ github.run_attempt }}
           path: hub/reports/
@@ -206,7 +206,7 @@ jobs:
 
       - name: Upload results for issue sync
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-hub-results-${{ inputs.project }}-${{ github.run_attempt }}
           path: |
@@ -226,7 +226,7 @@ jobs:
       issues: write
     steps:
       - name: Check out test-hub
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ferhanburak/test-hub
           ref: ${{ inputs.hub-ref }}
@@ -235,20 +235,20 @@ jobs:
 
       # Only the test cards are checked out; project code is never installed or run here.
       - name: Check out project test cards
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: target
           sparse-checkout: tests/catalog
           persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
 
       - name: Download results
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: test-hub-results-${{ inputs.project }}-${{ github.run_attempt }}
           path: results
@@ -280,7 +280,7 @@ jobs:
       pull-requests: write
     steps:
       - name: Check out test-hub
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ferhanburak/test-hub
           ref: ${{ inputs.hub-ref }}
@@ -288,20 +288,20 @@ jobs:
           persist-credentials: false
 
       - name: Check out project test cards
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           path: target
           sparse-checkout: tests/catalog
           persist-credentials: false
 
       - name: Set up Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ inputs.node-version }}
 
       - name: Download results
         continue-on-error: true
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: test-hub-results-${{ inputs.project }}-${{ github.run_attempt }}
           path: results
