@@ -200,7 +200,7 @@ Public projeler token olmadan görünür. Private projeler için salt okunur bir
 
 Yenileme ve hatalar:
 
-- Panel açıkken kendini yeniler: token varsa 5 dakikada bir (süren koşu varsa dakikada bir), token yoksa 20 dakikada bir. GitHub token'sız kullanımda saatte 60 istek tanır, bir yenileme en fazla 14 istek harcar.
+- Panel açıkken kendini yeniler: token varsa 5 dakikada bir (süren koşu varsa dakikada bir), token yoksa 20 dakikada bir. GitHub token'sız kullanımda saatte 60 istek tanır, bir yenileme 15 istek harcar; sınır dolarsa panel ne zaman açılacağını yazar.
 - Son alınan veri tarayıcıda saklanır. İnternet yoksa, istek sınırı dolduysa ya da GitHub yanıt vermiyorsa panel eski veriyi, ne zaman alındığını ve nedenini gösterir. Token silinince bu veri de silinir.
 - Token geçersizse ya da bir izni eksikse panel bunu söyler ve eksik bilgiyle "Sağlam" demez.
 

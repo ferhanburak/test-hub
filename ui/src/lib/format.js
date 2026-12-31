@@ -43,7 +43,8 @@ export function runInfo(run) {
   return CONCLUSION[run.conclusion] ?? { label: run.conclusion, tone: 'muted' };
 }
 
-const relative = new Intl.RelativeTimeFormat('tr', { numeric: 'auto' });
+// Whole units that have passed, as releaseReadiness counts its days.
+const relative = new Intl.RelativeTimeFormat('tr', { numeric: 'always' });
 const STEPS = [
   [60, 'second'],
   [60, 'minute'],
@@ -56,12 +57,12 @@ export function ago(time, now = Date.now()) {
   const ms = new Date(time ?? NaN).getTime();
   if (!Number.isFinite(ms)) return '—';
   let value = (ms - now) / 1000;
-  if (Math.abs(value) < 45) return 'az önce';
+  if (Math.abs(value) < 60) return 'az önce';
   for (const [size, unit] of STEPS) {
-    if (Math.abs(Math.round(value)) < size) return relative.format(Math.round(value), unit);
+    if (Math.abs(value) < size) return relative.format(Math.trunc(value), unit);
     value /= size;
   }
-  return relative.format(Math.round(value), 'year');
+  return relative.format(Math.trunc(value), 'year');
 }
 
 export const dateTime = (iso) =>
