@@ -37,7 +37,7 @@ async function checkAll(first, testInfo, pages) {
 test('SND-WEB-041 guest pages are readable in every theme', async ({ openPhone }, testInfo) => {
   test.setTimeout(180_000);
   await checkAll(await openPhone(), testInfo, [
-    '/', '/quiz', '/karaoke', '/manifest', '/sanatci', '/duello', '/yilin-sarkisi', '/login', '/register',
+    '/', '/bugun', '/oyna', '/quiz', '/karaoke', '/manifest', '/sanatci', '/duello', '/yilin-sarkisi', '/login', '/register',
   ]);
 });
 
