@@ -1,48 +1,21 @@
-// Projects shown in the panel. `catalog` is where the cards live: the
-// project's own tests/catalog, or test-hub's catalog/<project>.
-export const PROJECTS = [
-  {
-    key: 'celtikci',
-    name: 'Çeltikci hukuk sitesi',
-    repo: 'ferhanburak/celtikci-law-firm',
-    line: 'web',
-    catalog: { repo: 'ferhanburak/celtikci-law-firm', path: 'tests/catalog' },
-  },
-  {
-    key: 'soundapp',
-    name: 'SoundApp',
-    repo: 'ferhanburak/sound-app-v1',
-    line: 'web',
-    catalog: { repo: 'ferhanburak/sound-app-v1', path: 'tests/catalog' },
-  },
-  {
-    key: 'tracksnap',
-    name: 'TrackSnap',
-    repo: 'ferhanburak/carfollow',
-    line: 'mobil',
-    catalog: { repo: 'ferhanburak/carfollow', path: 'tests/catalog' },
-  },
-  {
-    key: 'mulakat-kocu',
-    name: 'Mülakat koçu',
-    repo: 'ferhanburak/mulakat-kocu',
-    line: 'mobil',
-    catalog: { repo: 'ferhanburak/mulakat-kocu', path: 'tests/catalog' },
-  },
-  {
-    key: 'optik-sinav-kocu',
-    name: 'Optik sınav koçu',
-    repo: 'ferhanburak/optik-sinav-kocu',
-    line: 'mobil',
-    catalog: { repo: 'ferhanburak/optik-sinav-kocu', path: 'tests/catalog' },
-  },
-  {
-    key: 'balsadekor',
-    name: 'BALSA Dekor',
-    repo: 'ferhanburak/balsadekor',
-    line: 'web',
-    connected: false,
-  },
-];
+// Projects shown in the panel. `catalog` is where the cards live: the project's
+// own tests/catalog, or test-hub's catalog/<project>. `site` is the project's
+// name in live-sites.json. `private` saves a request that would only say 404
+// without a token; remove it when a repository goes public.
+const project = (key, name, repo, line, extra = {}) => ({
+  key,
+  name,
+  repo: `ferhanburak/${repo}`,
+  line,
+  catalog: { repo: `ferhanburak/${repo}`, path: 'tests/catalog' },
+  ...extra,
+});
 
-export const WORKFLOW_FILE = 'test-hub.yml';
+export const PROJECTS = [
+  project('celtikci', 'Çeltikci hukuk sitesi', 'celtikci-law-firm', 'web', { site: 'celtikci' }),
+  project('soundapp', 'SoundApp', 'sound-app-v1', 'web', { site: 'soundapp', private: true }),
+  project('tracksnap', 'TrackSnap', 'carfollow', 'mobil', { site: 'tracksnap-web', private: true }),
+  project('mulakat-kocu', 'Mülakat koçu', 'mulakat-kocu', 'mobil'),
+  project('optik-sinav-kocu', 'Optik sınav koçu', 'optik-sinav-kocu', 'mobil'),
+  project('balsadekor', 'BALSA Dekor', 'balsadekor', 'web', { site: 'balsa', private: true, connected: false }),
+];

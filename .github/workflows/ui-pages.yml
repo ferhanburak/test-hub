@@ -1,11 +1,12 @@
 name: ui-pages
 
-# Builds the panel in ui/ and publishes it to GitHub Pages. The page holds no
-# project data: it reads GitHub in the browser with the viewer's own token.
+# Tests the panel in ui/, builds it and publishes it to GitHub Pages. The page
+# holds no project data: it reads GitHub in the browser with the viewer's own
+# token. live-sites.json is part of the build.
 on:
   push:
     branches: [main]
-    paths: ['ui/**', '.github/workflows/ui-pages.yml']
+    paths: ['ui/**', 'live-sites.json', '.github/workflows/ui-pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -16,7 +17,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  test:
+    uses: ./.github/workflows/hub-ci.yml
+
   build:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

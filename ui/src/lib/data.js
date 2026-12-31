@@ -5,56 +5,154 @@
 const API = 'https://api.github.com';
 const RAW = 'https://raw.githubusercontent.com';
 const ISSUE_MARKER_RE = /<!-- test-hub:([A-Z]+-[A-Z]+-\d{3}) -->/;
-const DEVICE_ENVS = new Set(['e2e-device']);
+const RUN_CRASH_MARKER = '<!-- test-hub:run-crash -->';
+const LIVE_MARKER_RE = /<!-- test-hub:live:([\w-]+) -->/;
+// Cards such as `ci-supabase` are skipped on a computer without Docker and say so,
+// but CI runs them, and a failure there opens an issue.
+const CI_ENV_RE = /^ci-/;
+const PHONE_ENV = 'e2e-device';
+const EMULATOR_ENV = 'e2e-emulator';
+// GitHub refuses more than 100 requests at once; the first load reads every card.
+const MAX_PARALLEL = 12;
+const DAY = 24 * 60 * 60 * 1000;
 
+export const HUB_REPO = 'ferhanburak/test-hub';
+export const TEST_WORKFLOW = 'test-hub.yml';
+export const ANALYZE_WORKFLOW = 'test-hub-analyze.yml';
+export const DEVICE_WORKFLOW = 'test-hub-device.yml';
+export const ANALYSIS_DOCS = ['TEST-REPORT.md', 'functions.md', 'SRS.md', 'SDD.md', 'README.md'];
+
+// kind: auth, limit, denied, network or server. Screens decide by kind, not by text.
 export class GitHubError extends Error {
-  constructor(message, status) {
+  constructor(message, status, kind = null, resetAt = null) {
     super(message);
     this.status = status;
+    this.kind = kind;
+    this.resetAt = resetAt;
   }
 }
 
-export function createClient({ token, fetchImpl = (...args) => fetch(...args) } = {}) {
+const clock = (ms) => new Date(ms).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+
+function limitError(response) {
+  const header = (name) => response.headers?.get?.(name) ?? null;
+  const spent = header('x-ratelimit-remaining') === '0';
+  const wait = header('retry-after');
+  if (response.status !== 429 && !(response.status === 403 && (spent || wait))) return null;
+  const reset = spent ? Number(header('x-ratelimit-reset')) * 1000 : Date.now() + Number(wait) * 1000;
+  const resetAt = Number.isFinite(reset) && reset > 0 ? reset : null;
+  return new GitHubError(
+    resetAt ? `GitHub istek sınırı doldu. Saat ${clock(resetAt)} gibi yeniden açılır.` : 'GitHub istek sınırı doldu.',
+    response.status,
+    'limit',
+    resetAt,
+  );
+}
+
+function readError(response) {
+  const { status } = response;
+  if (status === 401) return new GitHubError('Token geçersiz ya da süresi dolmuş.', status, 'auth');
+  const limited = limitError(response);
+  if (limited) return limited;
+  if (status === 403) return new GitHubError("Token'ın bu bilgiyi okuma izni yok.", status, 'denied');
+  if (status >= 500) return new GitHubError(`GitHub şu an yanıt vermiyor (${status}).`, status, 'server');
+  return new GitHubError(`GitHub beklenmeyen bir yanıt verdi (${status}).`, status);
+}
+
+function limiter(max) {
+  let active = 0;
+  const waiting = [];
+  return async (task) => {
+    if (active >= max) await new Promise((resolve) => waiting.push(resolve));
+    else active += 1;
+    try {
+      return await task();
+    } finally {
+      // A waiting task takes over this slot, so the count stays the same.
+      if (waiting.length) waiting.shift()();
+      else active -= 1;
+    }
+  };
+}
+
+export function createClient({
+  token,
+  fetchImpl = (...args) => fetch(...args),
+  retryDelay = 1_000,
+  timeoutMs = 20_000,
+} = {}) {
+  const slot = limiter(MAX_PARALLEL);
   const headers = (accept) => ({
     Accept: accept,
     'X-GitHub-Api-Version': '2022-11-28',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
   });
-  const request = async (url, accept = 'application/vnd.github+json') => {
-    const response = await fetchImpl(url, { headers: url.startsWith(API) ? headers(accept) : {} });
-    if (response.status === 404) return null;
-    if (!response.ok) {
-      const limited = response.status === 403 && response.headers?.get?.('x-ratelimit-remaining') === '0';
-      throw new GitHubError(limited ? 'GitHub istek sınırı doldu' : `GitHub ${response.status}`, response.status);
+  const reach = async (work) => {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof GitHubError) throw error;
+      throw new GitHubError("GitHub'a ulaşılamadı. İnternet bağlantını kontrol et.", 0, 'network');
     }
-    return accept.endsWith('raw') || !url.startsWith(API) ? response.text() : response.json();
   };
-  const send = async (path, body) => {
-    const response = await fetchImpl(`${API}${path}`, {
-      method: 'POST',
-      headers: { ...headers('application/vnd.github+json'), 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
+  const readOnce = (url, accept) =>
+    slot(() =>
+      reach(async () => {
+        const response = await fetchImpl(url, {
+          headers: url.startsWith(API) ? headers(accept) : {},
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (response.status === 404) return null;
+        if (!response.ok) throw readError(response);
+        return accept.endsWith('raw') || !url.startsWith(API) ? await response.text() : await response.json();
+      }),
+    );
+  const read = async (url, accept = 'application/vnd.github+json') => {
+    try {
+      return await readOnce(url, accept);
+    } catch (error) {
+      if (error.kind !== 'network' && error.kind !== 'server') throw error;
+      await new Promise((resolve) => setTimeout(resolve, retryDelay));
+      return readOnce(url, accept);
+    }
+  };
+  // Writes are never repeated: a lost answer does not mean a lost comment.
+  const post = (path, body) =>
+    reach(async () => {
+      const response = await fetchImpl(`${API}${path}`, {
+        method: 'POST',
+        headers: { ...headers('application/vnd.github+json'), 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+      if (response.ok) return response.status === 204 ? null : response.json().catch(() => null);
+      const { status } = response;
+      const limited = limitError(response);
+      if (limited) throw limited;
+      if (status === 403 || status === 404) throw new GitHubError("Token'ın bu repoda yazma izni yok.", status, 'denied');
+      if (status === 422) throw new GitHubError('GitHub bu isteği kabul etmedi (422).', status);
+      throw readError(response);
     });
-    if (!response.ok) {
-      const reason =
-        response.status === 401 ? 'Token geçersiz' : response.status === 403 || response.status === 404 ? "Token'ın bu repoda yazma izni yok" : `GitHub ${response.status}`;
-      throw new GitHubError(reason, response.status);
-    }
-    return response.status === 204 ? null : response.json();
-  };
   return {
     authenticated: Boolean(token),
-    json: (path) => request(`${API}${path}`),
-    post: send,
+    json: (path) => read(`${API}${path}`),
+    post,
     // Raw file text: through the API with a token (private repos), else from raw.githubusercontent.com.
     file: (repo, ref, path) =>
       token
-        ? request(`${API}/repos/${repo}/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`, 'application/vnd.github.raw')
-        : request(`${RAW}/${repo}/${encodeURIComponent(ref)}/${encodePath(path)}`),
+        ? read(`${API}/repos/${repo}/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`, 'application/vnd.github.raw')
+        : read(`${RAW}/${repo}/${encodeURIComponent(ref)}/${encodePath(path)}`),
   };
 }
 
 const encodePath = (path) => path.split('/').map(encodeURIComponent).join('/');
+
+// Asks GitHub about the token itself. This request does not count towards the limit.
+export async function checkToken(client) {
+  const answer = await client.json('/rate_limit');
+  const core = answer?.resources?.core ?? {};
+  return { remaining: core.remaining ?? null, limit: core.limit ?? null };
+}
 
 export function parseCard(text, file = '') {
   const match = text.match(/^---\r?\n([\s\S]*?)\r?\n---/);
@@ -71,11 +169,40 @@ export function issueCardId(issue) {
   return issue.body?.match(ISSUE_MARKER_RE)?.[1] ?? null;
 }
 
+const labelNames = (issue) => (issue.labels ?? []).map((label) => label.name ?? label);
+
+// Only what the screens use, so the copy kept in the browser stays small.
+const slimIssue = (issue) => ({
+  number: issue.number,
+  title: issue.title ?? '',
+  html_url: issue.html_url ?? '',
+  created_at: issue.created_at ?? null,
+  labels: labelNames(issue),
+  cardId: issueCardId(issue),
+  crash: Boolean(issue.body?.includes(RUN_CRASH_MARKER)),
+});
+
+const slimRun = (run) => ({
+  id: run.id,
+  status: run.status ?? null,
+  conclusion: run.conclusion ?? null,
+  event: run.event,
+  html_url: run.html_url ?? '',
+  created_at: run.created_at ?? null,
+  run_started_at: run.run_started_at ?? null,
+  updated_at: run.updated_at ?? null,
+});
+
+// Cancelled and skipped runs say nothing about the tests.
+const CONCLUSIVE = new Set(['success', 'failure', 'timed_out', 'startup_failure']);
+export const isConclusive = (run) => CONCLUSIVE.has(run?.conclusion);
+export const isRunning = (run) => Boolean(run) && !run.conclusion && run.status !== 'completed';
+
 const RUN_TREND_SIZE = 20;
 
 // Pass rate and average duration of the finished main-branch runs.
 export function runTrend(runs) {
-  const finished = runs.filter((run) => run.status === 'completed' && ['success', 'failure'].includes(run.conclusion));
+  const finished = runs.filter((run) => run.status === 'completed' && isConclusive(run));
   if (!finished.length) return null;
   const passed = finished.filter((run) => run.conclusion === 'success').length;
   const minutes = finished
@@ -106,108 +233,224 @@ export function flakyHistory(issues, limit = 5) {
     .slice(0, limit);
 }
 
-// Combines cards, open issues and runs into what the screens show.
-export function summarize({ project, cards, issues, runs }) {
+// Combines cards, open issues and runs into what the screens show. `denied`
+// names the token permissions that are missing: then nothing is called healthy.
+export function summarize({ project, cards, issues, runs, deviceRuns = [], denied = [], unreadCards = 0 }) {
+  const onMain = (run) => !project.defaultBranch || !run.head_branch || run.head_branch === project.defaultBranch;
+  const mainRuns = runs.filter((run) => run.event !== 'pull_request' && onMain(run)).map(slimRun);
+  const lastRun = mainRuns[0] ?? null;
+  const lastFinished = mainRuns.find(isConclusive) ?? null;
+
+  const openIssues = issues.map(slimIssue);
   const issueById = new Map();
-  for (const issue of issues) {
-    const id = issueCardId(issue);
-    if (id && !issueById.has(id)) issueById.set(id, issue);
+  for (const issue of openIssues) {
+    if (issue.cardId && !issueById.has(issue.cardId)) issueById.set(issue.cardId, issue);
   }
+  const statusOf = (card, issue) => {
+    if (issue) return issue.labels.includes('flaky') ? 'flaky' : 'failed';
+    if (card.status === 'skipped' && CI_ENV_RE.test(card.env) && lastFinished?.conclusion === 'success') return 'passed';
+    return card.status || 'not-written';
+  };
   const rows = cards
     .map((card) => {
       const issue = issueById.get(card.id) ?? null;
-      const flaky = issue?.labels?.some((label) => (label.name ?? label) === 'flaky');
-      const status = issue ? (flaky ? 'flaky' : 'failed') : card.status || 'not-written';
-      return { ...card, status, cardStatus: card.status, issue, device: DEVICE_ENVS.has(card.env) };
+      const emulator = card.env === EMULATOR_ENV;
+      return { ...card, status: statusOf(card, issue), issue, device: emulator || card.env === PHONE_ENV, emulator };
     })
     .sort((a, b) => a.id.localeCompare(b.id));
   const counts = {};
   for (const row of rows) counts[row.status] = (counts[row.status] ?? 0) + 1;
-  const mainRuns = runs.filter((run) => run.event !== 'pull_request');
-  const lastRun = mainRuns[0] ?? runs[0] ?? null;
   const criticalFailures = rows.filter((row) => row.priority === 'critical' && row.status === 'failed');
-  const orphanIssues = issues.filter((issue) => {
-    const id = issueCardId(issue);
-    return !id || !cards.some((card) => card.id === id);
-  });
+  const crashIssue = openIssues.find((issue) => issue.crash) ?? null;
+  const known = new Set(cards.map((card) => card.id));
+  const orphanIssues = openIssues.filter((issue) => !issue.crash && !known.has(issue.cardId));
+
   let health = 'unknown';
-  if (lastRun?.conclusion === 'failure' || criticalFailures.length) health = 'failing';
-  else if (issueById.size) health = 'warning';
-  else if (lastRun?.conclusion === 'success') health = 'passing';
+  if ((lastFinished && lastFinished.conclusion !== 'success') || criticalFailures.length || crashIssue) health = 'failing';
+  else if (openIssues.length) health = 'warning';
+  else if (denied.length) health = 'partial';
+  else if (lastFinished) health = 'passing';
+  const recentRuns = mainRuns.slice(0, RUN_TREND_SIZE);
   return {
     project,
     rows,
     counts,
     lastRun,
-    recentRuns: mainRuns.slice(0, RUN_TREND_SIZE),
-    trend: runTrend(mainRuns.slice(0, RUN_TREND_SIZE)),
-    openIssues: issues.length,
+    lastFinished,
+    running: isRunning(lastRun),
+    recentRuns,
+    trend: runTrend(recentRuns),
+    openIssues: openIssues.length,
     criticalFailures,
+    crashIssue,
     orphanIssues,
+    emulatorRun: deviceRuns.map(slimRun).find(isConclusive) ?? null,
     deviceCards: rows.filter((row) => row.device).length,
+    denied,
+    unreadCards,
     health,
   };
 }
 
-export const ANALYZE_WORKFLOW = 'test-hub-analyze.yml';
-export const ANALYSIS_DOCS = ['TEST-REPORT.md', 'functions.md', 'SRS.md', 'SDD.md', 'README.md'];
+// A missing permission hides one part of a project; anything else stops the load.
+async function permitted(promise) {
+  try {
+    return { value: await promise, denied: false };
+  } catch (error) {
+    if (error.kind !== 'denied') throw error;
+    return { value: null, denied: true };
+  }
+}
 
-export async function loadProject(client, project) {
+async function blobSha(text) {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return null;
+  const encoder = new TextEncoder();
+  const body = encoder.encode(text);
+  const head = encoder.encode(`blob ${body.length}\0`);
+  const bytes = new Uint8Array(head.length + body.length);
+  bytes.set(head);
+  bytes.set(body, head.length);
+  const digest = new Uint8Array(await subtle.digest('SHA-1', bytes));
+  return [...digest].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+// Reads the catalog. A card is kept under the hash of its content, so a refresh
+// only downloads cards that changed. The hash is checked before keeping one:
+// raw.githubusercontent.com may serve an older copy for a few minutes.
+async function loadCards(client, { repo, path, ref }, cardCache) {
+  const listing = await client.json(`/repos/${repo}/contents/${encodePath(path)}?ref=${encodeURIComponent(ref)}`);
+  const files = (Array.isArray(listing) ? listing : []).filter((entry) => entry.type === 'file' && entry.name.endsWith('.md'));
+  let unread = 0;
+  const cards = await Promise.all(
+    files.map(async (entry) => {
+      const kept = entry.sha ? cardCache.get(entry.sha) : undefined;
+      if (kept !== undefined) return kept && { ...kept, file: entry.path };
+      const text = await client.file(repo, ref, entry.path);
+      if (text === null) {
+        unread += 1;
+        return null;
+      }
+      const card = parseCard(text, entry.path);
+      if (entry.sha && (await blobSha(text)) === entry.sha) cardCache.set(entry.sha, card);
+      return card;
+    }),
+  );
+  return { cards: cards.filter(Boolean), unread };
+}
+
+export async function loadProject(client, project, { cardCache = new Map() } = {}) {
   if (project.connected === false) return { project, notConnected: true };
+  if (project.private && !client.authenticated) return { project, needsToken: true, missing: false };
   const repo = await client.json(`/repos/${project.repo}`);
   if (!repo) return { project, needsToken: !client.authenticated, missing: client.authenticated };
 
-  const [runsPage, issues, catalogRepo, analyzeRuns, docs, flakyIssues] = await Promise.all([
-    client.json(`/repos/${project.repo}/actions/workflows/test-hub.yml/runs?per_page=50`),
-    client.json(`/repos/${project.repo}/issues?state=open&labels=test-hub&per_page=100`),
-    project.catalog.repo === project.repo ? repo : client.json(`/repos/${project.catalog.repo}`),
-    client.json(`/repos/${project.repo}/actions/workflows/${ANALYZE_WORKFLOW}/runs?per_page=5`),
-    client.json(`/repos/${project.repo}/contents/docs/analysis?ref=${encodeURIComponent(repo.default_branch)}`),
-    client.json(`/repos/${project.repo}/issues?state=all&labels=test-hub,flaky&per_page=100`),
+  const branch = repo.default_branch;
+  const catalogRef = async () =>
+    project.catalog.repo === project.repo ? branch : ((await client.json(`/repos/${project.catalog.repo}`))?.default_branch ?? 'main');
+  const [runs, issues, catalog] = await Promise.all([
+    permitted(
+      client.json(`/repos/${project.repo}/actions/workflows/${TEST_WORKFLOW}/runs?branch=${encodeURIComponent(branch)}&per_page=50`),
+    ),
+    permitted(client.json(`/repos/${project.repo}/issues?state=open&labels=test-hub&per_page=100`)),
+    permitted(catalogRef().then((ref) => loadCards(client, { ...project.catalog, ref }, cardCache))),
   ]);
-  const ref = catalogRepo?.default_branch ?? 'main';
-  const listing = (await client.json(`/repos/${project.catalog.repo}/contents/${encodePath(project.catalog.path)}?ref=${ref}`)) ?? [];
-  const files = listing.filter((entry) => entry.type === 'file' && entry.name.endsWith('.md'));
-  const texts = await Promise.all(files.map((entry) => client.file(project.catalog.repo, ref, entry.path)));
-  const cards = texts.map((text, index) => text && parseCard(text, files[index].path)).filter(Boolean);
+  const cards = catalog.value?.cards ?? [];
+  const deviceRuns = cards.some((card) => card.env === EMULATOR_ENV)
+    ? await permitted(client.json(`/repos/${project.repo}/actions/workflows/${DEVICE_WORKFLOW}/runs?per_page=5`))
+    : null;
 
-  const summary = summarize({
-    project: { ...project, defaultBranch: repo.default_branch, private: repo.private, url: repo.html_url },
+  return summarize({
+    project: { ...project, defaultBranch: branch, private: repo.private, url: repo.html_url },
     cards,
-    issues: (issues ?? []).filter((issue) => !issue.pull_request),
-    runs: runsPage?.workflow_runs ?? [],
+    issues: (issues.value ?? []).filter((issue) => !issue.pull_request),
+    runs: runs.value?.workflow_runs ?? [],
+    deviceRuns: deviceRuns?.value?.workflow_runs ?? [],
+    denied: [runs.denied && 'Actions', issues.denied && 'Issues', catalog.denied && 'Contents'].filter(Boolean),
+    unreadCards: catalog.value?.unread ?? 0,
   });
-  const docNames = new Set((Array.isArray(docs) ? docs : []).map((entry) => entry.name));
-  const titles = new Map(cards.map((card) => [card.id, card.title]));
+}
+
+// What only the project page shows, read when that page opens.
+export async function loadDetails(client, { project, rows = [] }) {
+  const base = `/repos/${project.repo}`;
+  const [workflows, docs, flakyIssues] = await Promise.all([
+    permitted(client.json(`${base}/actions/workflows?per_page=100`)),
+    permitted(client.json(`${base}/contents/docs/analysis?ref=${encodeURIComponent(project.defaultBranch)}`)),
+    permitted(client.json(`${base}/issues?state=all&labels=test-hub,flaky&per_page=100`)),
+  ]);
+  const hubWorkflows = (workflows.value?.workflows ?? [])
+    .map((workflow) => ({ file: workflow.path.split('/').pop(), state: workflow.state }))
+    .filter((workflow) => workflow.file.startsWith('test-hub') && workflow.state !== 'deleted');
+  const analyze = hubWorkflows.find((workflow) => workflow.file === ANALYZE_WORKFLOW);
+  const analyzeRuns = analyze ? await client.json(`${base}/actions/workflows/${ANALYZE_WORKFLOW}/runs?per_page=1`) : null;
+
+  const docNames = new Set((Array.isArray(docs.value) ? docs.value : []).map((entry) => entry.name));
+  const titles = new Map(rows.map((row) => [row.id, row.title]));
   return {
-    ...summary,
-    flakyTop: flakyHistory((flakyIssues ?? []).filter((issue) => !issue.pull_request)).map((entry) => ({
+    flakyTop: flakyHistory((flakyIssues.value ?? []).filter((issue) => !issue.pull_request)).map((entry) => ({
       ...entry,
       title: titles.get(entry.id) ?? null,
     })),
+    // GitHub switches scheduled workflows off after 60 days without a commit.
+    disabledWorkflows: hubWorkflows.filter((workflow) => workflow.state !== 'active').map((workflow) => workflow.file),
     analysis: {
-      // null: the project has no test-hub-analyze.yml yet.
-      enabled: analyzeRuns !== null,
-      lastRun: analyzeRuns?.workflow_runs?.[0] ?? null,
+      enabled: Boolean(analyze),
+      unknown: workflows.denied,
+      lastRun: analyzeRuns?.workflow_runs?.[0] ? slimRun(analyzeRuns.workflow_runs[0]) : null,
       docs: ANALYSIS_DOCS.filter((name) => docNames.has(name)).map((name) => ({
         name,
-        url: `${repo.html_url}/blob/${repo.default_branch}/docs/analysis/${name}`,
+        url: `${project.url}/blob/${project.defaultBranch}/docs/analysis/${name}`,
       })),
     },
   };
 }
 
+// The live-watch workflow of test-hub: one open issue per site that is down.
+export async function loadLive(client, sites) {
+  const [issues, runs] = await Promise.all([
+    client.json(`/repos/${HUB_REPO}/issues?state=open&labels=live-down&per_page=50`),
+    client.json(`/repos/${HUB_REPO}/actions/workflows/live-watch.yml/runs?per_page=5`),
+  ]);
+  const down = new Map();
+  for (const issue of issues ?? []) {
+    const site = issue.body?.match(LIVE_MARKER_RE)?.[1];
+    if (site) down.set(site, { html_url: issue.html_url, created_at: issue.created_at });
+  }
+  const lastCheck = (runs?.workflow_runs ?? []).find(isConclusive);
+  return {
+    sites: sites.map(({ site, url }) => ({ site, url, down: down.get(site) ?? null })),
+    lastCheck: lastCheck ? slimRun(lastCheck) : null,
+  };
+}
+
+// GitHub starts hourly schedules late, often hours apart; a full day means it stopped.
+export function liveWatchProblem(live, now = Date.now()) {
+  if (!live?.lastCheck) return 'Canlı site kontrolü hiç koşmamış.';
+  if (live.lastCheck.conclusion !== 'success') return 'Son canlı site kontrolü tamamlanamadı.';
+  if (now - new Date(live.lastCheck.created_at).getTime() > DAY) return 'Canlı site kontrolü bir gündür koşmuyor.';
+  return null;
+}
 
 // A note from the panel is a comment on the test's issue; GitHub stays the source.
 export async function addNote(client, repo, issueNumber, text) {
   const body = text.trim();
-  if (!client.authenticated) throw new GitHubError('Not yazmak için token gerekli', 401);
-  if (!body) throw new GitHubError('Not boş olamaz', 400);
+  if (!client.authenticated) throw new GitHubError('Not yazmak için token gerekli.', 401, 'auth');
+  if (!body) throw new GitHubError('Not boş olamaz.', 400);
   return client.post(`/repos/${repo}/issues/${issueNumber}/comments`, { body: `${body}\n\n_test-hub panelinden_` });
 }
 
-const DAY = 24 * 60 * 60 * 1000;
 export const DEVICE_RUN_MAX_DAYS = 7;
+// The emulator runs once a week; two days of slack for a late schedule.
+export const EMULATOR_RUN_MAX_DAYS = 9;
+
+const MAX_IDS = 4;
+const ids = (rows) => {
+  const shown = rows.slice(0, rows.length > MAX_IDS + 1 ? MAX_IDS : rows.length).map((row) => row.id).join(', ');
+  return rows.length > MAX_IDS + 1 ? `${shown} ve ${rows.length - MAX_IDS} test daha` : shown;
+};
+const daysAgo = (days) => (days === 0 ? 'bugün' : `${days} gün önce`);
+const RUN_RESULT = { failure: 'başarısız', timed_out: 'zaman aşımı', startup_failure: 'başlatılamadı' };
 
 // Release readiness from what the panel already knows. Blockers stop a release,
 // warnings need a look. Mirrors the design: a failing critical test stops it.
@@ -216,47 +459,97 @@ export function releaseReadiness(summary, now = new Date()) {
   const warnings = [];
   const passes = [];
   const rows = summary.rows ?? [];
-  const run = summary.lastRun;
+  const { lastRun, lastFinished, denied = [] } = summary;
 
-  if (!run) blockers.push('Ana dalda hiç test-hub koşusu yok.');
-  else if (run.conclusion === 'success') passes.push('Son ana dal koşusu başarılı.');
-  else if (run.status !== 'completed') warnings.push('Son koşu hâlâ sürüyor.');
-  else blockers.push(`Son ana dal koşusu başarısız (${run.conclusion}).`);
+  if (denied.length) warnings.push(`Token'da eksik okuma izni: ${denied.join(', ')}. Sonuç eksik olabilir.`);
+
+  if (!lastFinished) {
+    if (isRunning(lastRun)) warnings.push('İlk ana dal koşusu sürüyor.');
+    else if (!denied.includes('Actions')) blockers.push('Ana dalda tamamlanmış test-hub koşusu yok.');
+  } else if (lastFinished.conclusion === 'success') passes.push('Son ana dal koşusu başarılı.');
+  else blockers.push(`Son ana dal koşusu: ${RUN_RESULT[lastFinished.conclusion] ?? lastFinished.conclusion}.`);
+  if (lastFinished && isRunning(lastRun)) warnings.push('Yeni bir koşu sürüyor; bitince sonuç değişebilir.');
+  if (summary.crashIssue) blockers.push(`Test koşusu çöktü (#${summary.crashIssue.number}).`);
 
   const critical = rows.filter((row) => row.priority === 'critical');
   const criticalFailed = critical.filter((row) => row.status === 'failed');
-  if (criticalFailed.length) blockers.push(`Kalan kritik test: ${criticalFailed.map((row) => row.id).join(', ')}.`);
-  else if (critical.length) passes.push(`${critical.length} kritik testin hiçbiri kalmıyor.`);
+  if (criticalFailed.length) blockers.push(`Kalan kritik test: ${ids(criticalFailed)}.`);
+  const criticalPassed = critical.filter((row) => row.status === 'passed').length;
+  if (criticalPassed && !denied.includes('Issues')) {
+    passes.push(criticalPassed === critical.length ? `${critical.length} kritik testin hepsi geçiyor.` : `${critical.length} kritik testten ${criticalPassed} tanesi geçiyor.`);
+  }
 
   const criticalMissing = critical.filter((row) => row.status === 'not-written');
-  if (criticalMissing.length) warnings.push(`Yazılmamış kritik test: ${criticalMissing.map((row) => row.id).join(', ')}.`);
+  if (criticalMissing.length) warnings.push(`Yazılmamış kritik test: ${ids(criticalMissing)}.`);
+  const criticalSkipped = critical.filter((row) => row.status === 'skipped');
+  if (criticalSkipped.length) warnings.push(`Atlanan kritik test: ${ids(criticalSkipped)}.`);
 
   const otherFailed = rows.filter((row) => row.priority !== 'critical' && row.status === 'failed');
-  if (otherFailed.length) warnings.push(`Kalan diğer test: ${otherFailed.map((row) => row.id).join(', ')}.`);
+  if (otherFailed.length) warnings.push(`Kalan diğer test: ${ids(otherFailed)}.`);
   const flaky = rows.filter((row) => row.status === 'flaky');
-  if (flaky.length) warnings.push(`Kararsız test: ${flaky.map((row) => row.id).join(', ')}.`);
+  if (flaky.length) warnings.push(`Kararsız test: ${ids(flaky)}.`);
 
-  const device = rows.filter((row) => row.device);
-  if (device.length) {
-    const dates = device.map((row) => (row.last_run ? new Date(`${row.last_run}T00:00:00`) : null));
-    const never = device.filter((_, index) => !dates[index]);
-    const oldest = dates.filter(Boolean).sort((a, b) => a - b)[0];
-    const age = oldest ? Math.floor((now - oldest) / DAY) : null;
-    if (never.length) warnings.push(`Cihazda hiç koşmamış test: ${never.map((row) => row.id).join(', ')}.`);
+  const phone = rows.filter((row) => row.device && !row.emulator);
+  if (phone.length) {
+    const time = (row) => new Date(`${row.last_run}T00:00:00`).getTime();
+    const never = phone.filter((row) => !Number.isFinite(time(row)));
+    const age = Math.floor((now - Math.min(...phone.map(time).filter(Number.isFinite))) / DAY);
+    if (never.length) warnings.push(`Cihaz koşusunun tarihi kayıtlı değil: ${ids(never)}.`);
     else if (age > DEVICE_RUN_MAX_DAYS) warnings.push(`Cihaz testleri ${age} gün önce koştu; release öncesi telefonda yeniden koştur.`);
-    else passes.push(`Cihaz testleri ${age === 0 ? 'bugün' : `${age} gün önce`} koştu.`);
+    else passes.push(`Cihaz testleri ${daysAgo(age)} koştu.`);
+  }
+
+  if (rows.some((row) => row.emulator) && !denied.includes('Actions')) {
+    const run = summary.emulatorRun;
+    const age = run ? Math.floor((now - new Date(run.created_at)) / DAY) : null;
+    if (!run) warnings.push('Emülatör testleri hiç koşmadı.');
+    else if (run.conclusion !== 'success') warnings.push('Son emülatör koşusu başarısız.');
+    else if (age > EMULATOR_RUN_MAX_DAYS) warnings.push(`Emülatör testleri en son ${age} gün önce koştu.`);
+    else passes.push(`Emülatör testleri ${daysAgo(age)} geçti.`);
   }
 
   const verdict = blockers.length ? 'blocked' : warnings.length ? 'warnings' : 'ready';
   return { verdict, blockers, warnings, passes };
 }
 
+// Everything that needs the owner now, worst first, for the top of the overview.
+export function attentionList({ projects, entries, live, now = Date.now() }) {
+  const items = [];
+  const add = (tone, name, text, href) => items.push({ tone, name, text, href });
+  const nameOf = (site) => projects.find((project) => project.site === site)?.name ?? site;
+
+  for (const { site, down } of live?.sites ?? []) {
+    if (down) add('bad', nameOf(site), 'Canlı site yanıt vermiyor', down.html_url);
+  }
+  for (const project of projects) {
+    const data = entries[project.key]?.data;
+    if (!data?.rows) continue;
+    const page = `#/p/${project.key}`;
+    const failed = data.rows.filter((row) => row.status === 'failed');
+    const flaky = data.rows.filter((row) => row.status === 'flaky');
+    if (data.crashIssue) add('bad', project.name, 'Test koşusu çöktü', data.crashIssue.html_url);
+    else if (data.lastFinished && data.lastFinished.conclusion !== 'success' && !failed.length) {
+      add('bad', project.name, 'Son koşu başarısız', data.lastFinished.html_url);
+    }
+    if (failed.length) add('bad', project.name, `Kalan test: ${ids(failed)}`, page);
+    if (flaky.length) add('warn', project.name, `Kararsız test: ${ids(flaky)}`, page);
+    if (data.orphanIssues.length) add('warn', project.name, `Kartı olmayan açık sorun: ${data.orphanIssues.length}`, page);
+    if (data.emulatorRun && data.emulatorRun.conclusion !== 'success') {
+      add('warn', project.name, 'Son emülatör koşusu başarısız', data.emulatorRun.html_url);
+    }
+    if (data.denied.length) add('warn', project.name, `Token'da eksik okuma izni: ${data.denied.join(', ')}`, '#/ayarlar');
+  }
+  const watch = live ? liveWatchProblem(live, now) : null;
+  if (watch) add('warn', 'Canlı siteler', watch, `https://github.com/${HUB_REPO}/actions/workflows/live-watch.yml`);
+  return items.sort((a, b) => (a.tone === b.tone ? 0 : a.tone === 'bad' ? -1 : 1));
+}
+
 // Starts the project's test-hub-analyze workflow. Needs a token with
 // Actions: Read and write on that repository.
 export async function startAnalysis(client, project, { focus = '', maxCards = 25 } = {}) {
-  if (!client.authenticated) throw new GitHubError('Başlatmak için token gerekli', 401);
+  if (!client.authenticated) throw new GitHubError('Başlatmak için token gerekli.', 401, 'auth');
   const cleanFocus = focus.trim().slice(0, 160);
-  if (/[`$"\\<>{}]/.test(cleanFocus)) throw new GitHubError('Odak metninde tırnak, $ ya da parantez olamaz', 400);
+  if (/[`$"\\<>{}]/.test(cleanFocus)) throw new GitHubError('Odak metninde tırnak, $ ya da parantez olamaz.', 400);
   const cards = Math.max(1, Math.min(50, Number(maxCards) || 25));
   await client.post(
     `/repos/${project.repo}/actions/workflows/${ANALYZE_WORKFLOW}/dispatches`,

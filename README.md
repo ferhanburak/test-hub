@@ -178,24 +178,31 @@ Proje şablonlarında (`templates/*-project-ci.yml`) yorum satırı olarak bir `
 
 ## Panel (`ui/`)
 
-Projelerin test durumunu gösteren salt okunur bir React PWA. Veriyi tarayıcıdan doğrudan GitHub'dan okur:
+Projelerin test durumunu gösteren bir React PWA: https://ferhanburak.github.io/test-hub/. Veriyi tarayıcıdan doğrudan GitHub'dan okur:
 
 - **Kartlar:** Projenin `tests/catalog/` klasöründen okunur. test-hub'da `catalog/<proje>/` klasörü varsa o kullanılır; şu an hiçbir proje için yok.
-- **Durum:** Açık `test-hub` Issue'su olan kart "kaldı" ya da "kararsız" görünür, diğerleri kartta yazan durumla görünür.
-- **Proje sağlığı:** Ana daldaki son `test-hub.yml` koşusundan gelir.
+- **Durum:** Açık `test-hub` Issue'su olan kart "kaldı" ya da "kararsız" görünür, diğerleri kartta yazan durumla görünür. `env` alanı `ci-` ile başlayan kartlar yalnızca CI'da koşar; kartta "skipped" yazsa bile son ana dal koşusu başarılıysa "geçti" sayılır.
+- **Proje sağlığı:** Ana daldaki son *tamamlanmış* `test-hub.yml` koşusundan gelir. Süren ve iptal edilen koşular sonucu değiştirmez.
+- **Canlı siteler:** `live-sites.json` listesi ile test-hub'daki açık `live-down` Issue'larından gelir. Kontrol bir gün koşmazsa panel uyarır.
 - **Eğilim:** Son 20 ana dal koşusunun başarı oranı ve ortalama süresi, ayrıca en sık kararsız kalan testler (`flaky` etiketli Issue geçmişinden).
 
 Ekranlar:
 
-- **Genel bakış:** Proje kartları.
-- **Proje detayı:** Son koşular, durum filtreleri, kart tablosu, cihaz kartlarının son koşu tarihi.
-- **Release hazırlığı:** Her proje için "Hazır", "Uyarılarla hazır" ya da "Hazır değil". Kalan kritik test ya da başarısız son koşu release'i durdurur. Diğer kırıklar, kararsız testler, yazılmamış kritik testler ve 7 günden eski cihaz koşuları uyarıdır.
+- **Projeler:** En üstte "İlgilenmen gerekenler": yanıt vermeyen site, çöken koşu, kalan ve kararsız testler. Altında proje kartları.
+- **Proje sayfası:** Son koşular, test listesi (durum filtresi ve arama), cihaz ve emülatör testlerinin son koşusu. GitHub'ın kapattığı bir test-hub workflow'u varsa burada yazar.
+- **Release hazırlığı:** Her proje için "Hazır", "Uyarılarla hazır" ya da "Hazır değil". Kalan kritik test, çöken koşu ya da başarısız son koşu release'i durdurur. Diğer kırıklar, kararsız testler, yazılmamış ya da atlanan kritik testler, 7 günden eski telefon koşuları ve 9 günden eski emülatör koşuları uyarıdır.
 - **Analiz ve belgeler:** Proje sayfasında test raporu, fonksiyon envanteri, SRS, SDD ve devir paketi bağlantıları görünür. "Analiz ve test üret" düğmesi projenin `test-hub-analyze.yml` workflow'unu başlatır; sonuç pull request olarak gelir. Bunun için token'da Actions izninin Read and write olması gerekir.
 - **Proje ekleme:** Ayarlar ekranında "Repolarımı listele" ile kendi repolarından birini panele eklersin. Eklenen projeler yalnızca o tarayıcıda saklanır, kartlar `tests/catalog/` klasöründen okunur.
 - **Not düşme:** Kalan bir testin satırında "Not ekle" ile Issue'ya yorum yazılır. Token'da Issues izninin Read and write olması gerekir.
-- **Ayarlar:** GitHub token'ı.
+- **Ayarlar:** GitHub token'ı. Kaydetmeden önce denenir; sonra hangi projeleri okuyabildiği ve hangi izinlerin eksik olduğu listelenir.
 
-Public projeler token olmadan görünür. Private projeler için salt okunur bir fine-grained token gerekir: Actions, Contents, Issues ve Metadata izinleri Read-only olmalı. Token yalnızca tarayıcıda saklanır ve sadece api.github.com'a gönderilir. Sayfanın kendisinde proje verisi yoktur.
+Public projeler token olmadan görünür. Private projeler için salt okunur bir fine-grained token gerekir: Actions, Contents ve Issues izinleri Read-only olmalı (Metadata kendiliğinden eklenir). Token yalnızca tarayıcıda saklanır ve sadece api.github.com'a gönderilir. Yayınlanan sayfanın güvenlik kuralı (CSP) başka bir adrese istek atılmasına izin vermez. Sayfanın kendisinde proje verisi yoktur.
+
+Yenileme ve hatalar:
+
+- Panel açıkken kendini yeniler: token varsa 5 dakikada bir (süren koşu varsa dakikada bir), token yoksa 20 dakikada bir. GitHub token'sız kullanımda saatte 60 istek tanır, bir yenileme en fazla 14 istek harcar.
+- Son alınan veri tarayıcıda saklanır. İnternet yoksa, istek sınırı dolduysa ya da GitHub yanıt vermiyorsa panel eski veriyi, ne zaman alındığını ve nedenini gösterir. Token silinince bu veri de silinir.
+- Token geçersizse ya da bir izni eksikse panel bunu söyler ve eksik bilgiyle "Sağlam" demez.
 
 Lokalde çalıştırmak için:
 
@@ -207,4 +214,10 @@ npm --prefix ui ci
 npm --prefix ui run dev
 ```
 
-Yayın: `ui-pages` workflow'u, ana dala gelen `ui/` değişikliklerinde paneli GitHub Pages'e yükler. Bunun için repoda bir kez Settings → Pages → Source: **GitHub Actions** seçilmelidir.
+Tarayıcı testleri sahte bir GitHub ile çalışır, token gerekmez. Masaüstünde açık, telefonda koyu temayla koşar:
+
+```powershell
+npx playwright test -c playwright.panel.config.mjs
+```
+
+Yayın: `ui-pages` workflow'u, ana dala gelen `ui/` değişikliklerinde önce testleri koşturur, geçerse paneli GitHub Pages'e yükler. Bunun için repoda bir kez Settings → Pages → Source: **GitHub Actions** seçilmelidir.
